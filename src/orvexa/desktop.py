@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 import gi
 
@@ -66,14 +67,17 @@ class Workspace:
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.status = Gtk.Label(label="Opening local catalog…", hexpand=True, xalign=0)
         actions.append(self.status)
-        actions.append(Gtk.Button(label="Send", sensitive=False))
+        self.submit_button = Gtk.Button(label="Add locally", sensitive=False)
+        self.submit_button.set_tooltip_text("Save message to local history; no provider request")
+        self.submit_button.connect("clicked", self.submit_local)
+        actions.append(self.submit_button)
         center.append(actions)
         self.composer.get_buffer().connect("changed", self.changed)
         self.request("seed", callback=self.restore)
 
     def request(self, operation, *args, callback=None):
         future = self.worker.submit(operation, *args)
-        if operation in ("save_draft", "select", "create_project", "create_session", "rename_project", "rename_session"):
+        if operation in ("save_draft", "select", "create_project", "create_session", "rename_project", "rename_session", "submit_draft"):
             self.writes = [f for f in self.writes if not f.done() or f.exception() is not None]
             self.writes.append(future)
 
@@ -85,6 +89,7 @@ class Workspace:
             except Exception as exc:
                 self.failed = True
                 self.status.set_text("Storage error: " + type(exc).__name__)
+                self.update_submit()
             return False
 
         future.add_done_callback(lambda _: GLib.idle_add(complete))
@@ -185,6 +190,7 @@ class Workspace:
         self.mutating = True
         self.rail.set_sensitive(False)
         self.composer.set_sensitive(False)
+        self.update_submit()
         self.status.set_text("Saving workspace…")
 
         def finished(snapshot):
@@ -222,6 +228,7 @@ class Workspace:
         self.composer.get_buffer().set_text(row[3] if row else "")
         self.composer.set_sensitive(row is not None)
         self.loading = False
+        self.update_submit()
         self.load_history()
 
     def load_history(self):
@@ -258,9 +265,50 @@ class Workspace:
         row[3] = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
         self.revision += 1
         self.status.set_text("Unsaved draft")
+        self.update_submit()
         if self.pending is not None:
             GLib.source_remove(self.pending)
         self.pending = GLib.timeout_add(250, self.flush)
+
+    def update_submit(self):
+        row = self.sessions.get(self.current)
+        self.submit_button.set_sensitive(bool(row and row[3].strip() and not self.mutating and not self.failed))
+
+    def submit_local(self, _button):
+        if self.mutating or self.failed or self.current is None:
+            return
+        session, project, _, draft = self.sessions[self.current]
+        if not draft.strip():
+            return
+        self.flush()
+        self.revision += 1
+        self.mutating = True
+        self.rail.set_sensitive(False)
+        self.composer.set_sensitive(False)
+        self.update_submit()
+        self.status.set_text("Adding local message…")
+        identity = str(uuid4())
+
+        def restored(snapshot):
+            self.mutating = False
+            self.rail.set_sensitive(True)
+            self.restore(snapshot)
+
+        def accepted(_messages):
+            self.request("snapshot", callback=restored)
+
+        future = self.request("submit_draft", project, session, identity, draft, callback=accepted)
+
+        def recover():
+            if future.exception() is not None:
+                self.mutating = False
+                self.rail.set_sensitive(True)
+                self.composer.set_sensitive(True)
+                self.update_submit()
+                self.status.set_text("Local submission unresolved — restart to recover")
+            return False
+
+        future.add_done_callback(lambda _: GLib.idle_add(recover))
 
     def flush(self):
         if self.pending is not None:
@@ -280,6 +328,8 @@ class Workspace:
         return False
 
     def select(self, session):
+        if self.mutating:
+            return
         self.flush()
         self.revision += 1
         rev = self.revision
