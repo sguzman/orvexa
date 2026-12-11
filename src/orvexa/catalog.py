@@ -80,3 +80,22 @@ class Catalog:
         with closing(self.connect()) as db, db:
             if db.execute("UPDATE sessions SET name=? WHERE id=? AND project=?", (self.name(name), session, project)).rowcount != 1:
                 raise ValueError("unknown session or wrong project")
+
+    def snapshot(self):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            projects = db.execute("SELECT id,name FROM projects ORDER BY rowid").fetchall()
+            sessions = db.execute("SELECT id,project,name,draft FROM sessions ORDER BY rowid").fetchall()
+            selected = db.execute("SELECT session FROM selection WHERE slot=1").fetchone()[0]
+            return projects, sessions, selected
+
+    def seed(self):
+        """Create one empty workspace atomically, only when no projects exist."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM projects LIMIT 1").fetchone() is None:
+                project, session = str(uuid4()), str(uuid4())
+                db.execute("INSERT INTO projects VALUES(?,?)", (project, "My project"))
+                db.execute("INSERT INTO sessions(id,project,name) VALUES(?,?,?)", (session, project, "Conversation"))
+                db.execute("UPDATE selection SET session=? WHERE slot=1", (session,))
+        return self.snapshot()
