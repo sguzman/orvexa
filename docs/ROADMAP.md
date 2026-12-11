@@ -1,12 +1,12 @@
 # Campaign roadmap
 
-O00 accepted; O01 active. Later campaigns are planned in dependency order; a new capability is not complete without evidence. A runnable synthetic vertical slice is favored over building abstractions ahead of use. Record exact commit/run evidence in STATE.md.
+O00 and O01 automated gates accepted; O02 active. Later campaigns are planned in dependency order; a new capability is not complete without evidence. A runnable synthetic vertical slice is favored over building abstractions ahead of use. Record exact commit/run evidence in STATE.md.
 
 | ID | Campaign | Exit gate |
 |---|---|---|
 | O00 | Reproducible foundation (accepted) | Real uv.lock + flake.lock committed; Nix dev and runtime envs from uv2nix; independent dependency derivations and edit/warm/offline checks; headless synthetic pilot and green CI. |
-| O01 | Native workspace (active) | GTK4/PyGObject window with projects, session rail, reader, composer; durable scoped draft/selection, resize, light/dark, Unicode and actual X11/Wayland smoke; screenshots. |
-| O02 | Durable conversations | SQLite append-only typed events, projections, restart/crash injection, exact user text, isolated sessions, search/export, import preview from predecessors. |
+| O01 | Native workspace (accepted; host QA deferred) | GTK4/PyGObject window with projects, session rail, reader, composer; durable scoped draft/selection, resize, light/dark, Unicode and actual X11/Wayland smoke; screenshots. |
+| O02 | Durable conversations (active) | SQLite append-only typed events, projections, restart/crash injection, exact user text, isolated sessions, search/export, import preview from predecessors. |
 | O03 | Harness adapter | ACP SDK capability probe and deterministic mock subprocess transport; one authorized real harness smoke only when configured. Stream/cancel/errors and ambiguous dispatch, no blind retries. |
 | O04 | Workstation workflow | Project instructions, immutable send context, attachments, capability-aware controls, overview, attention state, local checkpoint and successor lineage; end-to-end manual interaction. |
 | O05 | MCP & execution trust | Official SDK discovery, validated args, scoped approval, bounded results, revocation, audit and sandbox tests. No default host shell. |

@@ -1,6 +1,6 @@
 # Orvexa state
 
-Active campaign O01 (native workspace). O00 accepted on 2026-12-11. Existing MIT license preserved. Read docs/ROADMAP.md and AGENTS.md.
+Active campaign O02 (durable conversations). O00 and O01 automated exit gates accepted on 2026-12-11. Existing MIT license preserved. Read docs/ROADMAP.md and AGENTS.md.
 
 ## O00 accepted evidence
 
@@ -38,3 +38,5 @@ O01.3 [CI 48814661254](https://github.com/sguzman/orvexa/actions/runs/4881466125
 O01.3 accepted: [CI 48816041948](https://github.com/sguzman/orvexa/actions/runs/48816041948) at faf3149 passed 7/7 Python tests, actual GTK dialog create/rename/cancel/validation and selection, separate-process restored project/session/selection/exact Unicode draft, X11/Wayland and cache regression. O01.4 candidate: theme-native selected conversation styling, scrollable sidebar, compact rename icons with tooltips, ellipsized names, project heading hierarchy and padded framed text surfaces. Added selected-style assertions to graphical smoke. Candidate pending CI and visual inspection; physical keyboard/IME and host Hyprland unverified. No dependency changes. Next: verify new screenshots, test theme variants and batch host QA.
 
 O01.4 [CI 48820470193](https://github.com/sguzman/orvexa/actions/runs/48820470193) green at ff6ad79: refined workspace and selection CSS regression, durable controls/restart, X11 and Wayland, screenshot capture and cache gates all passed. Expanded screenshot gate to capture normal and narrow layouts under explicit Adwaita light and dark themes. Theme capture and visual inspection pending; no claim of visual acceptance yet. Host keyboard/IME/Hyprland QA remains. Next: inspect four screenshots, address any visible defects, prepare one batched host QA checklist. No new dependencies.
+
+O01 accepted automated exit gate: [CI 48822642028](https://github.com/sguzman/orvexa/actions/runs/48822642028) at a6a2c8e passed full regression, four screenshot captures (1220x740 and 930x740, light/dark), artifact 16543977146 retrieved and four-panel comparison visually inspected. Selection contrast, labels, spacing and layout clear with no obvious clipping. UI remains deliberately sparse; actual keyboard/IME and Hyprland host usability unverified, checklist docs/O01-HOST-QA.md retained for optional early or O09 batched host QA. No host deployment. O02 active: audit existing journal, define typed event/projection invariants and implement next bounded durable-conversation slice; no provider dispatch. 
