@@ -3,10 +3,11 @@ name = "orvexa"
 version = "0.1.0"
 description = "Local-first agentic workstation prototype"
 requires-python = ">=3.12,<3.13"
-dependencies = ["pydantic>=2.10,<3"]
+dependencies = ["pydantic>=2.10,<3", "PyGObject>=3.50,<3.56"]
 
 [project.scripts]
 orvexa = "orvexa.__main__:main"
+orvexa-desktop = "orvexa.desktop:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]

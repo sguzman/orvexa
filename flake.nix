@@ -31,6 +31,14 @@
           pyproject-build-systems.overlays.wheel
           overlay
           (final: prev: {
+            pycairo = prev.pycairo.overrideAttrs (old: {
+              nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config ] ++ final.resolveBuildSystem { meson-python = []; };
+              buildInputs = (old.buildInputs or []) ++ [ pkgs.cairo ];
+            });
+            pygobject = prev.pygobject.overrideAttrs (old: {
+              nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config ] ++ final.resolveBuildSystem { meson-python = []; };
+              buildInputs = (old.buildInputs or []) ++ [ pkgs.glib pkgs.gobject-introspection pkgs.cairo pkgs.libffi ];
+            });
             orvexa = prev.orvexa.overrideAttrs (old: {
               nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem { hatchling = []; editables = []; };
             });
@@ -40,21 +48,31 @@
         root = "$REPO_ROOT";
       });
       runtime = pythonSet.mkVirtualEnv "orvexa-runtime" workspace.deps.default;
+      desktop = pkgs.runCommand "orvexa-desktop" { nativeBuildInputs = [ pkgs.makeWrapper pkgs.wrapGAppsHook4 ]; buildInputs = [ pkgs.gtk4 pkgs.gobject-introspection ]; } ''
+        mkdir -p $out/bin
+        makeWrapper ${runtime}/bin/orvexa-desktop $out/bin/orvexa-desktop "''${gappsWrapperArgs[@]}"
+      '';
       dev = editable.mkVirtualEnv "orvexa-dev" workspace.deps.all;
     in {
       packages.${system} = {
         default = runtime;
+        desktop = desktop;
+        pygobject = pythonSet.pygobject;
         pydantic = pythonSet.pydantic;
         pytest = pythonSet.pytest;
       };
-      apps.${system}.default = { type = "app"; program = "${runtime}/bin/orvexa"; };
+      apps.${system} = {
+        default = { type = "app"; program = "${runtime}/bin/orvexa"; };
+        desktop = { type = "app"; program = "${desktop}/bin/orvexa-desktop"; };
+      };
       devShells.${system} = {
         bootstrap = pkgs.mkShell {
           packages = [ python pkgs.uv pkgs.git ];
           env = { UV_PYTHON = python.interpreter; UV_PYTHON_DOWNLOADS = "never"; };
         };
         default = pkgs.mkShell {
-          packages = [ dev pkgs.uv pkgs.git ];
+          packages = [ dev pkgs.uv pkgs.git pkgs.gtk4 pkgs.gobject-introspection ];
+          inputsFrom = [ desktop ];
           env = {
             UV_NO_SYNC = "1";
             UV_PYTHON = python.interpreter;
