@@ -1,119 +1,222 @@
-"""Native fixture workspace; all messages and drafts are local, in-memory samples."""
+"""Native workspace backed by a single asynchronous catalog worker."""
+import os
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Gio
-
-FIXTURES = {
-    "Research / Overview": "Synthetic research conversation.\n\nWhat should we investigate next?",
-    "Research / Experiments": "Synthetic experiment conversation.\n\nNo external agent connected.",
-    "Development / Bootstrap": "Synthetic development conversation.\n\nThe native workspace is a fixture.",
-}
+from orvexa.worker import WorkspaceWorker
 
 
 class Workspace:
-    def __init__(self, app):
+    def __init__(self, app, worker, ready_callback=None):
+        self.worker = worker
+        self.ready_callback = ready_callback
+        self.current = None
+        self.sessions = {}
+        self.loading = False
+        self.pending = None
+        self.revision = 0
+        self.failed = False
         self.window = Gtk.ApplicationWindow(application=app, title="Orvexa")
         self.window.set_default_size(1220, 740)
-        self.drafts = {}
-        self.current = None
-        self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.window.set_child(self.root)
         header = Gtk.HeaderBar()
         self.window.set_titlebar(header)
         toggle = Gtk.Button(label="Projects")
         header.pack_start(toggle)
         self.split = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-        self.split.set_vexpand(True)
         self.split.set_position(250)
-        self.root.append(self.split)
-        rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        rail.set_size_request(200, -1)
-        self.split.set_start_child(rail)
-        rail.append(Gtk.Label(label="WORKSPACE", xalign=0))
-        self.rows = {}
-        for name in FIXTURES:
-            button = Gtk.Button(label=name)
-            button.add_css_class("flat")
-            button.connect("clicked", lambda _button, n=name: self.select(n))
-            rail.append(button)
-            self.rows[name] = button
-        toggle.connect("clicked", lambda _: rail.set_visible(not rail.get_visible()))
-        self.rail = rail
+        self.window.set_child(self.split)
+        self.rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.rail.set_size_request(200, -1)
+        self.split.set_start_child(self.rail)
+        toggle.connect("clicked", lambda _: self.rail.set_visible(not self.rail.get_visible()))
         center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for edge in ("top", "bottom", "start", "end"):
             getattr(center, "set_margin_" + edge)(16)
+            getattr(self.rail, "set_margin_" + edge)(8)
         self.split.set_end_child(center)
-        self.title = Gtk.Label(xalign=0)
+        self.title = Gtk.Label(label="Loading workspace…", xalign=0)
         self.title.add_css_class("title-2")
         center.append(self.title)
-        center.append(Gtk.Label(label="Local fixture · No provider connected", xalign=0))
+        center.append(Gtk.Label(label="Local workspace · No provider connected", xalign=0))
         self.reader = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        scroll = Gtk.ScrolledWindow(vexpand=True, child=self.reader)
-        center.append(scroll)
-        self.composer = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        draft_scroll = Gtk.ScrolledWindow(min_content_height=110, child=self.composer)
-        center.append(draft_scroll)
+        self.reader.get_buffer().set_text("Conversation history is not connected yet.")
+        center.append(Gtk.ScrolledWindow(vexpand=True, child=self.reader))
+        self.composer = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, sensitive=False)
+        center.append(Gtk.ScrolledWindow(min_content_height=110, child=self.composer))
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        actions.append(Gtk.Label(label="Draft (in memory)", hexpand=True, xalign=0))
+        self.status = Gtk.Label(label="Opening local catalog…", hexpand=True, xalign=0)
+        actions.append(self.status)
         actions.append(Gtk.Button(label="Send", sensitive=False))
         center.append(actions)
-        self.select(next(iter(FIXTURES)))
+        self.composer.get_buffer().connect("changed", self.changed)
+        self.request("seed", callback=self.restore)
 
-    def select(self, name):
-        buffer = self.composer.get_buffer()
-        if self.current is not None:
-            self.drafts[self.current] = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
-        self.current = name
-        self.title.set_text(name)
-        self.reader.get_buffer().set_text(FIXTURES[name])
-        buffer.set_text(self.drafts.get(name, ""))
+    def request(self, operation, *args, callback=None):
+        future = self.worker.submit(operation, *args)
 
-    def check_fixture(self):
-        first, second = list(FIXTURES)[:2]
-        exact = "  Hola — λ\n日本語  "
-        self.select(first)
-        self.composer.get_buffer().set_text(exact)
-        self.select(second)
-        b = self.composer.get_buffer()
-        assert b.get_text(b.get_start_iter(), b.get_end_iter(), True) == ""
-        self.select(first)
-        assert b.get_text(b.get_start_iter(), b.get_end_iter(), True) == exact
-        self.rail.set_visible(False)
-        self.rail.set_visible(True)
-        assert b.get_text(b.get_start_iter(), b.get_end_iter(), True) == exact
+        def complete():
+            try:
+                value = future.result()
+                if callback is not None:
+                    callback(value)
+            except Exception as exc:
+                self.failed = True
+                self.status.set_text("Storage error: " + type(exc).__name__)
+            return False
+
+        future.add_done_callback(lambda _: GLib.idle_add(complete))
+        return future
+
+    def restore(self, snapshot):
+        projects, sessions, selected = snapshot
+        self.sessions = {row[0]: list(row) for row in sessions}
+        child = self.rail.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self.rail.remove(child)
+            child = next_child
+        for project, name in projects:
+            self.rail.append(Gtk.Label(label=name, xalign=0))
+            for session, owner, title, draft in sessions:
+                if owner == project:
+                    button = Gtk.Button(label=title)
+                    button.add_css_class("flat")
+                    button.connect("clicked", lambda _, key=session: self.select(key))
+                    self.rail.append(button)
+        self.show_session(selected)
+        self.status.set_text("Saved locally")
+        if self.ready_callback is not None:
+            self.ready_callback(self)
+
+    def show_session(self, session):
+        self.loading = True
+        self.current = session
+        row = self.sessions.get(session)
+        self.title.set_text(row[2] if row else "No conversation")
+        self.composer.get_buffer().set_text(row[3] if row else "")
+        self.composer.set_sensitive(row is not None)
+        self.loading = False
+
+    def changed(self, buffer):
+        if self.loading or self.current is None:
+            return
+        row = self.sessions[self.current]
+        row[3] = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+        self.revision += 1
+        self.status.set_text("Unsaved draft")
+        if self.pending is not None:
+            GLib.source_remove(self.pending)
+        self.pending = GLib.timeout_add(250, self.flush)
+
+    def flush(self):
+        if self.pending is not None:
+            GLib.source_remove(self.pending)
+            self.pending = None
+        if self.current is None:
+            return False
+        session, project, _, draft = self.sessions[self.current]
+        rev = self.revision
+        self.status.set_text("Saving…")
+
+        def saved(_):
+            if rev == self.revision and not self.failed:
+                self.status.set_text("Saved locally")
+
+        self.request("save_draft", project, session, draft, callback=saved)
+        return False
+
+    def select(self, session):
+        self.flush()
+        self.revision += 1
+        rev = self.revision
+        self.show_session(session)
+
+        def selected(_):
+            if self.revision == rev and not self.failed:
+                self.status.set_text("Saved locally")
+
+        self.request("select", session, callback=selected)
 
 
 def main():
     smoke = "--smoke" in sys.argv[1:]
     narrow = "--narrow" in sys.argv[1:]
-    app = Gtk.Application(application_id="io.github.sguzman.Orvexa", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    disposable = TemporaryDirectory(prefix="orvexa-smoke-") if smoke else None
+    root = Path(disposable.name) if disposable else Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "orvexa"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise SystemExit("Orvexa catalog directory must be private and owned by current user")
+    path = root / "catalog.sqlite"
+    if path.is_symlink() or (path.exists() and (path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077)):
+        raise SystemExit("Orvexa catalog must be private and owned by current user")
+    os.umask(0o077)
+    worker = WorkspaceWorker(path)
+    app = Gtk.Application(application_id="io.github.sguzman.Orvexa", flags=Gio.ApplicationFlags.NON_UNIQUE if smoke else Gio.ApplicationFlags.FLAGS_NONE)
     passed = False
+    workspace = None
 
     def activate(application):
-        workspace = Workspace(application)
+        nonlocal workspace
+        if workspace is not None:
+            workspace.window.present()
+            return
+
+        def check(w):
+            if not smoke:
+                return
+            first = w.current
+            project = w.sessions[first][1]
+            exact = "  Hola — λ\n日本語  "
+            w.composer.get_buffer().set_text(exact)
+            w.flush()
+
+            def created(second):
+                def restored(snapshot):
+                    w.ready_callback = None
+                    w.restore(snapshot)
+                    assert w.current == second
+                    assert w.sessions[second][3] == ""
+                    w.select(first)
+                    assert w.sessions[first][3] == exact
+                    w.rail.set_visible(False)
+                    w.rail.set_visible(True)
+
+                    def verified(snapshot):
+                        nonlocal passed
+                        assert snapshot[2] == first
+                        assert {row[0]: row[3] for row in snapshot[1]} == {first: exact, second: ""}
+                        assert w.window.get_mapped()
+                        assert not w.failed
+                        passed = True
+                        print("GTK4 workspace mapped; durable Unicode draft isolation and selection passed", flush=True)
+                        application.quit()
+
+                    w.request("snapshot", callback=verified)
+
+                w.request("snapshot", callback=restored)
+
+            w.request("create_session", project, "Second", callback=created)
+
+        workspace = Workspace(application, worker, check)
         if narrow:
             workspace.window.set_default_size(930, 740)
-
-        def on_map(_widget):
-            nonlocal passed
-            if smoke:
-                try:
-                    workspace.check_fixture()
-                    passed = True
-                    print("GTK4 workspace mapped; Unicode draft isolation passed", flush=True)
-                finally:
-                    GLib.idle_add(application.quit)
-
-        workspace.window.connect("map", on_map)
         workspace.window.present()
-        workspace.composer.grab_focus()
         if smoke:
-            GLib.timeout_add_seconds(10, application.quit)
+            GLib.timeout_add_seconds(15, application.quit)
 
     app.connect("activate", activate)
-    result = app.run([sys.argv[0]])
+    try:
+        result = app.run([sys.argv[0]])
+        if workspace is not None and workspace.pending is not None:
+            workspace.flush()
+    finally:
+        worker.close()
+        if disposable is not None:
+            disposable.cleanup()
     if result or (smoke and not passed):
         raise SystemExit(result or 1)
