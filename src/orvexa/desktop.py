@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk, Gio
+from gi.repository import GLib, Gtk, Gio, Pango
 from orvexa.worker import WorkspaceWorker
 
 
@@ -36,8 +36,9 @@ class Workspace:
         self.window.set_child(self.split)
         self.rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.rail.set_size_request(200, -1)
-        self.split.set_start_child(self.rail)
-        toggle.connect("clicked", lambda _: self.rail.set_visible(not self.rail.get_visible()))
+        self.rail_scroll = Gtk.ScrolledWindow(child=self.rail, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.split.set_start_child(self.rail_scroll)
+        toggle.connect("clicked", lambda _: self.rail_scroll.set_visible(not self.rail_scroll.get_visible()))
         center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for edge in ("top", "bottom", "start", "end"):
             getattr(center, "set_margin_" + edge)(16)
@@ -45,13 +46,22 @@ class Workspace:
         self.split.set_end_child(center)
         self.title = Gtk.Label(label="Loading workspace…", xalign=0)
         self.title.add_css_class("title-2")
+        self.title.set_ellipsize(Pango.EllipsizeMode.END)
         center.append(self.title)
         center.append(Gtk.Label(label="Local workspace · No provider connected", xalign=0))
         self.reader = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.reader.get_buffer().set_text("Conversation history is not connected yet.")
-        center.append(Gtk.ScrolledWindow(vexpand=True, child=self.reader))
+        self.reader.set_left_margin(14)
+        self.reader.set_right_margin(14)
+        self.reader.set_top_margin(14)
+        self.reader.set_bottom_margin(14)
+        center.append(Gtk.ScrolledWindow(vexpand=True, child=self.reader, has_frame=True))
         self.composer = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, sensitive=False)
-        center.append(Gtk.ScrolledWindow(min_content_height=110, child=self.composer))
+        self.composer.set_left_margin(12)
+        self.composer.set_right_margin(12)
+        self.composer.set_top_margin(10)
+        self.composer.set_bottom_margin(10)
+        center.append(Gtk.ScrolledWindow(min_content_height=110, child=self.composer, has_frame=True))
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.status = Gtk.Label(label="Opening local catalog…", hexpand=True, xalign=0)
         actions.append(self.status)
@@ -91,31 +101,44 @@ class Workspace:
             child = next_child
         new_project = Gtk.Button(label="+ Project")
         new_project.connect("clicked", lambda _: self.ask_name("New project", "", self.create_project))
+        new_project.set_tooltip_text("Create a project")
         self.rail.append(new_project)
         self.controls["new_project"] = new_project
         for project, name in projects:
             heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             label = Gtk.Label(label=name, xalign=0, hexpand=True)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            label.set_tooltip_text(name)
+            label.add_css_class("heading")
+            heading.set_margin_top(12)
             heading.append(label)
-            rename = Gtk.Button(label="Rename")
+            rename = Gtk.Button(icon_name="document-edit-symbolic")
             rename.connect("clicked", lambda _, p=project, n=name: self.ask_name("Rename project", n, lambda value: self.mutate("rename_project", p, value)))
+            rename.set_tooltip_text("Rename project")
+            rename.add_css_class("flat")
             heading.append(rename)
             self.controls[("rename_project", project)] = rename
             self.rail.append(heading)
             add = Gtk.Button(label="+ Conversation")
             add.connect("clicked", lambda _, p=project: self.ask_name("New conversation", "", lambda value: self.mutate("create_session", p, value)))
+            add.add_css_class("flat")
             self.rail.append(add)
             self.controls[("new_session", project)] = add
             for session, owner, title, draft in sessions:
                 if owner == project:
                     button = Gtk.Button(label=title)
                     button.add_css_class("flat")
+                    button.set_tooltip_text(title)
+                    button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+                    button.get_child().set_xalign(0)
                     button.connect("clicked", lambda _, key=session: self.select(key))
                     line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
                     button.set_hexpand(True)
                     line.append(button)
-                    rename = Gtk.Button(label="Rename")
+                    rename = Gtk.Button(icon_name="document-edit-symbolic")
                     rename.connect("clicked", lambda _, p=project, k=session, n=title: self.ask_name("Rename conversation", n, lambda value: self.mutate("rename_session", p, k, value)))
+                    rename.set_tooltip_text("Rename conversation")
+                    rename.add_css_class("flat")
                     line.append(rename)
                     self.controls[("rename_session", session)] = rename
                     self.controls[("select", session)] = button
@@ -185,6 +208,14 @@ class Workspace:
     def show_session(self, session):
         self.loading = True
         self.current = session
+        for key, button in self.controls.items():
+            if isinstance(key, tuple) and key[0] == "select":
+                if key[1] == session:
+                    button.remove_css_class("flat")
+                    button.add_css_class("suggested-action")
+                else:
+                    button.remove_css_class("suggested-action")
+                    button.add_css_class("flat")
         row = self.sessions.get(session)
         self.title.set_text(row[2] if row else "No conversation")
         self.composer.get_buffer().set_text(row[3] if row else "")
@@ -283,8 +314,10 @@ def main():
                     assert w.sessions[second][3] == ""
                     w.select(first)
                     assert w.sessions[first][3] == exact
-                    w.rail.set_visible(False)
-                    w.rail.set_visible(True)
+                    w.rail_scroll.set_visible(False)
+                    w.rail_scroll.set_visible(True)
+                    assert w.controls[("select", first)].has_css_class("suggested-action")
+                    assert not w.controls[("select", second)].has_css_class("suggested-action")
 
                     def verified(snapshot):
                         nonlocal passed
