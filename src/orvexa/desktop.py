@@ -51,6 +51,17 @@ class Workspace:
         self.title.set_ellipsize(Pango.EllipsizeMode.END)
         center.append(self.title)
         center.append(Gtk.Label(label="Local workspace · No provider connected", xalign=0))
+        tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.search_entry = Gtk.SearchEntry(hexpand=True)
+        self.search_entry.set_placeholder_text("Search this conversation")
+        self.search_entry.connect("search-changed", lambda _: self.load_history())
+        tools.append(self.search_entry)
+        self.export_button = Gtk.Button(label="Export JSONL", sensitive=False)
+        self.export_button.connect("clicked", self.export_history)
+        tools.append(self.export_button)
+        self.search_status = Gtk.Label(xalign=0)
+        center.append(tools)
+        center.append(self.search_status)
         self.reader = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         self.reader.get_buffer().set_text("Loading conversation history…")
         self.reader.set_left_margin(14)
@@ -215,6 +226,8 @@ class Workspace:
     def show_session(self, session):
         self.loading = True
         self.current = session
+        self.search_entry.set_text("")
+        self.export_button.set_sensitive(session is not None)
         for key, button in self.controls.items():
             if isinstance(key, tuple) and key[0] == "select":
                 if key[1] == session:
@@ -237,6 +250,8 @@ class Workspace:
         session = self.current
         row = self.sessions.get(session)
         self.reader.get_buffer().set_text("Loading conversation history…" if row else "No conversation selected.")
+        query = self.search_entry.get_text()
+        self.search_status.set_text("")
         if row is None:
             return
 
@@ -244,8 +259,69 @@ class Workspace:
             if generation != self.history_generation or self.current != session:
                 return
             self.render_history(messages)
+            if query.strip():
+                self.search_status.set_text(f"{len(messages)} matching messages")
+                if not messages:
+                    self.reader.get_buffer().set_text("No matching messages.")
 
-        self.request("history", row[1], session, callback=received)
+        if query.strip():
+            self.request("search", row[1], session, query, callback=received)
+        else:
+            self.request("history", row[1], session, callback=received)
+
+    def export_history(self, _button):
+        session = self.current
+        row = self.sessions.get(session)
+        if row is None:
+            return
+        project = row[1]
+        chooser = Gtk.FileChooserNative(title="Export conversation history", transient_for=self.window,
+                                       action=Gtk.FileChooserAction.SAVE,
+                                       accept_label="Export", cancel_label="Cancel")
+        chooser.set_current_name(session + ".jsonl")
+
+        def response(dialog, code):
+            file = dialog.get_file() if code == Gtk.ResponseType.ACCEPT else None
+            dialog.destroy()
+            if file is None:
+                return
+            path = file.get_path()
+            if path is None:
+                self.search_status.set_text("Choose a local file.")
+                return
+
+            def received(data):
+                # Gio writes asynchronously; exclusive creation avoids accidental overwrite.
+                target = Gio.File.new_for_path(path)
+                def opened(source, result):
+                    try:
+                        stream = source.create_finish(result)
+                    except GLib.Error:
+                        self.search_status.set_text("Export failed: destination must be a new file.")
+                        return
+                    payload = data.encode("utf-8")
+                    def written(out, write_result):
+                        try:
+                            ok, count = out.write_all_finish(write_result)
+                            if not ok or count != len(payload):
+                                raise OSError("short export")
+                            def closed(s, close_result):
+                                try:
+                                    s.close_finish(close_result)
+                                    self.search_status.set_text("Conversation exported.")
+                                except GLib.Error:
+                                    self.search_status.set_text("Export close failed.")
+                            out.close_async(GLib.PRIORITY_DEFAULT, None, closed)
+                        except (GLib.Error, OSError):
+                            out.close_async(GLib.PRIORITY_DEFAULT, None, None)
+                            self.search_status.set_text("Export failed; destination may contain partial data.")
+                    stream.write_all_async(payload, GLib.PRIORITY_DEFAULT, None, written)
+                target.create_async(Gio.FileCreateFlags.PRIVATE, GLib.PRIORITY_DEFAULT, None, opened)
+
+            self.request("export_history", project, session, callback=received)
+
+        chooser.connect("response", response)
+        chooser.show()
 
     def render_history(self, messages):
         buffer = self.reader.get_buffer()
