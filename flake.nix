@@ -32,11 +32,11 @@
           overlay
           (final: prev: {
             pycairo = prev.pycairo.overrideAttrs (old: {
-              nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config ] ++ final.resolveBuildSystem { meson-python = []; };
+              nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config pkgs.ninja ] ++ final.resolveBuildSystem { meson-python = []; };
               buildInputs = (old.buildInputs or []) ++ [ pkgs.cairo ];
             });
             pygobject = prev.pygobject.overrideAttrs (old: {
-              nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config ] ++ final.resolveBuildSystem { meson-python = []; };
+              nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config pkgs.ninja ] ++ final.resolveBuildSystem { meson-python = []; };
               buildInputs = (old.buildInputs or []) ++ [ pkgs.glib pkgs.gobject-introspection pkgs.cairo pkgs.libffi ];
             });
             orvexa = prev.orvexa.overrideAttrs (old: {
