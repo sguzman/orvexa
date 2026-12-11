@@ -53,6 +53,7 @@ jobs:
           sudo apt-get install -y xvfb xauth
           nix build --no-update-lock-file .#desktop -o result-desktop
           timeout 30s xvfb-run -a result-desktop/bin/orvexa-desktop --smoke
+          timeout 30s xvfb-run -a nix develop --no-update-lock-file -c orvexa-desktop --smoke
       - name: Independent derivations and offline smoke
         run: bash scripts/check-cache.sh
       - name: Require tracked locks for acceptance

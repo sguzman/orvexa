@@ -51,9 +51,10 @@
         root = "$REPO_ROOT";
       });
       runtime = pythonSet.mkVirtualEnv "orvexa-runtime" workspace.deps.default;
+      giPath = lib.makeSearchPath "lib/girepository-1.0" (map lib.getLib [ pkgs.gtk4 pkgs.glib pkgs.gobject-introspection pkgs.pango pkgs.gdk-pixbuf pkgs.graphene pkgs.harfbuzz pkgs.cairo ]);
       desktop = pkgs.runCommand "orvexa-desktop" { nativeBuildInputs = [ pkgs.makeWrapper pkgs.wrapGAppsHook4 ]; buildInputs = [ pkgs.gtk4 pkgs.gobject-introspection ]; } ''
         mkdir -p $out/bin
-        makeWrapper ${runtime}/bin/orvexa-desktop $out/bin/orvexa-desktop "''${gappsWrapperArgs[@]}"
+        makeWrapper ${runtime}/bin/orvexa-desktop $out/bin/orvexa-desktop "''${gappsWrapperArgs[@]}" --prefix GI_TYPELIB_PATH : "${giPath}"
       '';
       dev = editable.mkVirtualEnv "orvexa-dev" workspace.deps.all;
     in {
@@ -77,6 +78,7 @@
           packages = [ dev pkgs.uv pkgs.git pkgs.gtk4 pkgs.gobject-introspection ];
           inputsFrom = [ desktop ];
           env = {
+            GI_TYPELIB_PATH = giPath;
             UV_NO_SYNC = "1";
             UV_PYTHON = python.interpreter;
             UV_PYTHON_DOWNLOADS = "never";
