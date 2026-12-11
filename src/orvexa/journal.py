@@ -61,7 +61,7 @@ class Journal:
         records = rows.fetchall()
         events = [Event.model_validate_json(row[1]) for row in records]
         if any(event.conversation != conversation or str(event.id) != row[0]
-               for event, row in zip(events, records))
+               for event, row in zip(events, records)):
             raise ValueError("journal ownership mismatch")
         return events
 
