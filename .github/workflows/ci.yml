@@ -50,11 +50,20 @@ jobs:
       - name: Native GTK smoke
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb xauth
+          sudo apt-get install -y xvfb xauth xdotool imagemagick weston dbus-x11
           nix build --no-update-lock-file .#desktop -o result-desktop
           timeout 30s xvfb-run -a result-desktop/bin/orvexa-desktop --smoke
           timeout 30s xvfb-run -a nix develop --no-update-lock-file -c orvexa-desktop --smoke
           timeout 30s xvfb-run -a result-desktop/bin/orvexa-desktop --smoke --narrow
+      - name: Native workspace screenshots
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" bash scripts/capture-workspace.sh result-desktop/bin/orvexa-desktop screenshots
+      - name: Upload actual workspace screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-workspace-screenshots
+          path: screenshots/*.png
+      - name: Headless Wayland smoke
+        run: dbus-run-session -- bash scripts/check-wayland.sh result-desktop/bin/orvexa-desktop
       - name: Independent derivations and offline smoke
         run: bash scripts/check-cache.sh
       - name: Require tracked locks for acceptance
