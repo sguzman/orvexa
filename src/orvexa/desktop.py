@@ -18,6 +18,7 @@ class Workspace:
         self.current = None
         self.sessions = {}
         self.loading = False
+        self.mutating = False
         self.pending = None
         self.revision = 0
         self.failed = False
@@ -80,18 +81,91 @@ class Workspace:
             next_child = child.get_next_sibling()
             self.rail.remove(child)
             child = next_child
+        new_project = Gtk.Button(label="+ Project")
+        new_project.connect("clicked", lambda _: self.ask_name("New project", "", self.create_project))
+        self.rail.append(new_project)
         for project, name in projects:
-            self.rail.append(Gtk.Label(label=name, xalign=0))
+            heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            label = Gtk.Label(label=name, xalign=0, hexpand=True)
+            heading.append(label)
+            rename = Gtk.Button(label="Rename")
+            rename.connect("clicked", lambda _, p=project, n=name: self.ask_name("Rename project", n, lambda value: self.mutate("rename_project", p, value)))
+            heading.append(rename)
+            self.rail.append(heading)
+            add = Gtk.Button(label="+ Conversation")
+            add.connect("clicked", lambda _, p=project: self.ask_name("New conversation", "", lambda value: self.mutate("create_session", p, value)))
+            self.rail.append(add)
             for session, owner, title, draft in sessions:
                 if owner == project:
                     button = Gtk.Button(label=title)
                     button.add_css_class("flat")
                     button.connect("clicked", lambda _, key=session: self.select(key))
-                    self.rail.append(button)
+                    line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                    button.set_hexpand(True)
+                    line.append(button)
+                    rename = Gtk.Button(label="Rename")
+                    rename.connect("clicked", lambda _, p=project, k=session, n=title: self.ask_name("Rename conversation", n, lambda value: self.mutate("rename_session", p, k, value)))
+                    line.append(rename)
+                    self.rail.append(line)
         self.show_session(selected)
-        self.status.set_text("Saved locally")
+        if not self.failed:
+            self.status.set_text("Saved locally")
         if self.ready_callback is not None:
             self.ready_callback(self)
+
+    def ask_name(self, title, initial, callback):
+        if self.mutating:
+            return
+        dialog = Gtk.Dialog(title=title, transient_for=self.window, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Save", Gtk.ResponseType.OK)
+        entry = Gtk.Entry(text=initial, activates_default=True)
+        dialog.get_content_area().append(entry)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+
+        def response(_dialog, code):
+            value = entry.get_text()
+            dialog.destroy()
+            if code == Gtk.ResponseType.OK:
+                if not value.strip():
+                    self.status.set_text("Name must not be empty")
+                else:
+                    callback(value)
+
+        dialog.connect("response", response)
+        dialog.present()
+        entry.grab_focus()
+
+    def create_project(self, name):
+        self.mutate("create_project", name)
+
+    def mutate(self, operation, *args):
+        if self.mutating:
+            return
+        self.flush()
+        self.mutating = True
+        self.rail.set_sensitive(False)
+        self.composer.set_sensitive(False)
+        self.status.set_text("Saving workspace…")
+
+        def finished(snapshot):
+            self.mutating = False
+            self.rail.set_sensitive(True)
+            self.restore(snapshot)
+
+        def complete(_):
+            self.request("snapshot", callback=finished)
+
+        future = self.request(operation, *args, callback=complete)
+
+        def recover():
+            if future.exception() is not None:
+                self.mutating = False
+                self.rail.set_sensitive(True)
+                self.composer.set_sensitive(self.current is not None)
+            return False
+
+        future.add_done_callback(lambda _: GLib.idle_add(recover))
 
     def show_session(self, session):
         self.loading = True
