@@ -11,3 +11,7 @@ Execution slices:
 6. Integrated acceptance and evidence.
 
 Invariants: event IDs globally unique; identical replay is a no-op, conflicting identity aborts the entire batch. Sequence is assigned only by SQLite; history ordered by sequence. Payload identity and conversation match persisted indexes. No edit/delete of historical events via application APIs. No inferred provider completion. Local batch atomicity does not imply remote dispatch atomicity. Preserve exact authored text. Existing v1 data remains readable. Database corruption fails explicitly rather than silently merging records.
+
+## Acceptance
+
+All six slices accepted on 2026-12-11. Integrated evidence: [CI 48881504932](https://github.com/sguzman/orvexa/actions/runs/48881504932) at 9a4ef0c; individual evidence in STATE.md. Automated scope only. Native file chooser interaction and host-specific QA deferred O09; preview is deliberately not migration. No provider dispatch. No claim of hardware power-loss safety or large-scale search benchmarks.

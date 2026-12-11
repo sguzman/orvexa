@@ -1,6 +1,6 @@
 # Orvexa state
 
-Active campaign O02 (durable conversations). O00 and O01 automated exit gates accepted on 2026-12-11. Existing MIT license preserved. Read docs/ROADMAP.md and AGENTS.md.
+Active campaign O03 (harness adapter); O02 automated acceptance complete. O00 and O01 automated exit gates accepted on 2026-12-11. Existing MIT license preserved. Read docs/ROADMAP.md and AGENTS.md.
 
 ## O00 accepted evidence
 
@@ -66,3 +66,5 @@ O02.4 native controls [CI 48868576443](https://github.com/sguzman/orvexa/actions
 O02.4 accepted: [CI 48870734216](https://github.com/sguzman/orvexa/actions/runs/48870734216) green at 05e45ca; native search/export tests passed. O02.5 audited Chatarium native_transcript_export.rs and Syntrava src/store.lisp (baseline 43e607e); Syntrava v1 stores metadata/drafts only, no transcript. Added read-only preview parsers for Chatarium visible transcript JSON and Syntrava SQLite v1 workspace, synthetic tests for exact text, identity, unknown delivery/completion and source unchanged. No actual private data accessed or imported. Candidate CI pending; preview API only, no destination writes. Next verify and expose explicit preview entrypoint. No dependency changes.
 
 O02.5 parser gate [CI 48872802326](https://github.com/sguzman/orvexa/actions/runs/48872802326) green at fc88b1d. Added explicit existing CLI --preview entrypoint for both source formats; prints counts and provenance only, suppresses private source text on validation failure, bounds Chatarium read, no destination mutation. Documented closed backup recommendation for SQLite. Added subprocess CLI regression; candidate awaits CI. No dependency or lock changes. Next integrated O02 acceptance after preview gate.
+
+O02.5 CLI and O02.6 integrated automated acceptance: [CI 48881504932](https://github.com/sguzman/orvexa/actions/runs/48881504932) green at 9a4ef0c. All job gates successful, including actual native authoring, rapid switching, search, private export/overwrite refusal and separate-process recovery explicitly logged. Prior SIGKILL acceptance 48859852324 and preview parser acceptance 48872802326 remain evidence. O02 accepted; 3/11 campaigns. Host file chooser/Hyprland QA deferred O09; arbitrary power loss and large-scale search performance not established. O03 active: begin authorized ACP SDK and predecessor contract audit; synthetic mock transport first, real harness smoke only separately configured and approved. No new dependencies in acceptance commit.
