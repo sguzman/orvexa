@@ -57,6 +57,13 @@ class TurnStore:
                 if duplicate != (session, str(event.turn), payload):
                     raise ValueError("turn event identity conflict")
                 return project_turn(previous)
+            if event.kind == "intent" and not previous:
+                for (other,) in db.execute("SELECT DISTINCT turn FROM turn_events WHERE session=?", (session,)):
+                    existing = project_turn(self._events(db, other))
+                    if existing.state in ("intent", "dispatch", "chunk"):
+                        raise ValueError("session already has an active turn")
+                    if existing.authored == event.authored:
+                        raise ValueError("authored message already has a turn")
             view = project_turn(previous + [event])
             db.execute("INSERT INTO turn_events(id,session,turn,payload) VALUES(?,?,?,?)",
                        (str(event.id), session, str(event.turn), payload))
