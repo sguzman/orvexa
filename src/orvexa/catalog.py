@@ -99,3 +99,8 @@ class Catalog:
                 db.execute("INSERT INTO sessions(id,project,name) VALUES(?,?,?)", (session, project, "Conversation"))
                 db.execute("UPDATE selection SET session=? WHERE slot=1", (session,))
         return self.snapshot()
+
+    def require_session(self, project, session):
+        with closing(self.connect()) as db:
+            if db.execute("SELECT 1 FROM sessions WHERE project=? AND id=?", (project, session)).fetchone() is None:
+                raise ValueError("unknown session or wrong project")

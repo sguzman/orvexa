@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from orvexa.catalog import Catalog
+from orvexa.conversations import Conversations
 
 
 class WorkspaceWorker:
@@ -12,6 +13,8 @@ class WorkspaceWorker:
     def submit(self, operation, *args):
         def run():
             catalog = self.ready.result()
+            if operation in ("history", "author"):
+                return getattr(Conversations(catalog), operation)(*args)
             return getattr(catalog, operation)(*args)
         return self.executor.submit(run)
 
