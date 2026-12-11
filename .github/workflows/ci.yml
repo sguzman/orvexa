@@ -1,0 +1,53 @@
+name: Foundation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Generate candidate locks if missing
+        id: locks
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=false
+          if [ ! -f uv.lock ] || [ ! -f flake.lock ]; then
+            missing=true
+            nix develop .#bootstrap -c uv lock
+            nix flake lock
+            git add uv.lock flake.lock
+          fi
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+      - name: Candidate lock artifacts
+        if: steps.locks.outputs.missing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-locks
+          path: |
+            uv.lock
+            flake.lock
+      - name: Lock consistency
+        run: nix develop --no-update-lock-file -c uv lock --check
+      - name: Synthetic tests and runtime
+        run: |
+          nix develop --no-update-lock-file -c python -m pytest
+          nix build --no-link --no-update-lock-file
+          nix run --no-update-lock-file
+      - name: Independent derivations and offline smoke
+        run: bash scripts/check-cache.sh
+      - name: Require tracked locks for acceptance
+        run: |
+          if [ "${{ steps.locks.outputs.missing }}" = "true" ]; then
+            echo 'Candidate lockfiles generated; commit both before foundation acceptance.'
+            exit 1
+          fi
+          git diff --exit-code -- uv.lock flake.lock
