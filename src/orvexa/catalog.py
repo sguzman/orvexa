@@ -20,8 +20,19 @@ class Catalog:
                 PRAGMA user_version=1;
                 COMMIT;
                 """)
-            elif version != 1:
+            elif version not in (1, 2):
                 raise ValueError("unsupported catalog version")
+            if version in (0, 1):
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS pending_authors(
+                    session TEXT PRIMARY KEY REFERENCES sessions(id),
+                    event_id TEXT UNIQUE NOT NULL,
+                    text TEXT NOT NULL
+                );
+                PRAGMA user_version=2;
+                COMMIT;
+                """)
 
     def connect(self):
         db = sqlite3.connect(self.path)
@@ -104,3 +115,33 @@ class Catalog:
         with closing(self.connect()) as db:
             if db.execute("SELECT 1 FROM sessions WHERE project=? AND id=?", (project, session)).fetchone() is None:
                 raise ValueError("unknown session or wrong project")
+
+    def stage_author(self, project, session, event_id, text):
+        """Persist intent and exact draft before touching the separate journal."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT draft FROM sessions WHERE id=? AND project=?", (session, project)).fetchone()
+            if row is None:
+                raise ValueError("unknown session or wrong project")
+            pending = db.execute("SELECT event_id,text FROM pending_authors WHERE session=?", (session,)).fetchone()
+            if pending is not None:
+                if pending != (event_id, text):
+                    raise ValueError("unresolved local author intent")
+                return
+            if row[0] != text:
+                raise ValueError("draft changed before submission")
+            db.execute("INSERT INTO pending_authors VALUES(?,?,?)", (session, event_id, text))
+
+    def pending_authors(self):
+        with closing(self.connect()) as db:
+            return db.execute("SELECT s.project,p.session,p.event_id,p.text FROM pending_authors p JOIN sessions s ON s.id=p.session ORDER BY p.rowid").fetchall()
+
+    def finish_author(self, project, session, event_id, text):
+        """Clear only the submitted draft, in the same transaction as intent removal."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT p.event_id,p.text FROM pending_authors p JOIN sessions s ON s.id=p.session WHERE p.session=? AND s.project=?", (session, project)).fetchone()
+            if row != (event_id, text):
+                raise ValueError("local author intent mismatch")
+            db.execute("UPDATE sessions SET draft='' WHERE id=? AND project=? AND draft=?", (session, project, text))
+            db.execute("DELETE FROM pending_authors WHERE session=?", (session,))

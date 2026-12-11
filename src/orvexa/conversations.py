@@ -32,3 +32,19 @@ class Conversations:
             return project(conversation, journal.history(conversation))
         finally:
             journal.close()
+
+    def submit_draft(self, project_id, session_id, event_id, text):
+        """Local-only intent protocol; safe to resume after process termination."""
+        if not isinstance(text, str) or not text.strip() or "\x00" in text:
+            raise ValueError("invalid authored text")
+        UUID(event_id)
+        self.catalog.stage_author(project_id, session_id, event_id, text)
+        messages = self.author(project_id, session_id, event_id, text)
+        self.catalog.finish_author(project_id, session_id, event_id, text)
+        return messages
+
+    def recover_authors(self):
+        """Replay only previously staged LOCAL intents; never dispatch a provider."""
+        for project_id, session_id, event_id, text in self.catalog.pending_authors():
+            self.author(project_id, session_id, event_id, text)
+            self.catalog.finish_author(project_id, session_id, event_id, text)
