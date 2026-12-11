@@ -13,7 +13,7 @@ class WorkspaceWorker:
     def submit(self, operation, *args):
         def run():
             catalog = self.ready.result()
-            if operation in ("history", "author", "submit_draft", "recover_authors"):
+            if operation in ("history", "author", "submit_draft", "recover_authors", "search", "export_history"):
                 return getattr(Conversations(catalog), operation)(*args)
             if operation == "seed":
                 Conversations(catalog).recover_authors()

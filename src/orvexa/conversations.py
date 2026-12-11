@@ -48,3 +48,19 @@ class Conversations:
         for project_id, session_id, event_id, text in self.catalog.pending_authors():
             self.author(project_id, session_id, event_id, text)
             self.catalog.finish_author(project_id, session_id, event_id, text)
+
+    def search(self, project_id, session_id, query):
+        """Literal Unicode casefolded substring search, scoped to one conversation."""
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("empty search query")
+        needle = query.casefold()
+        return tuple(m for m in self.history(project_id, session_id) if needle in m.text.casefold())
+
+    def export_history(self, project_id, session_id):
+        """Versioned JSONL of authoritative events, not a lossy rendered transcript."""
+        self.catalog.require_session(project_id, session_id)
+        journal = Journal(self.path)
+        try:
+            return "".join(e.model_dump_json() + "\n" for e in journal.history(UUID(session_id)))
+        finally:
+            journal.close()
