@@ -25,6 +25,11 @@ jobs:
             nix develop .#bootstrap -c uv lock
             nix flake lock
             git add uv.lock flake.lock
+            for file in uv.lock flake.lock; do
+              echo "LOCK_BEGIN $file"
+              cat "$file"
+              echo "LOCK_END $file"
+            done
           fi
           echo "missing=$missing" >> "$GITHUB_OUTPUT"
       - name: Candidate lock artifacts
@@ -36,7 +41,7 @@ jobs:
             uv.lock
             flake.lock
       - name: Lock consistency
-        run: nix develop --no-update-lock-file -c uv lock --check
+        run: nix develop .#bootstrap --no-update-lock-file -c uv lock --check
       - name: Synthetic tests and runtime
         run: |
           nix develop --no-update-lock-file -c python -m pytest

@@ -13,3 +13,8 @@ Active campaign O00 (foundation), started 2026-12-11 with principal authorizatio
 ## Next unfinished action
 
 Inspect CI or generate authentic candidate locks in a Nix-capable environment; commit both locks, rerun strict CI, repair targeted packaging failures, demonstrate independent derivation/cache acceptance. Do not advance O01 while O00 incomplete. No human QA required yet unless an actual access boundary is encountered.
+
+## O00 first CI diagnosis
+
+- [Run 48770486442](https://github.com/sguzman/orvexa/actions/runs/48770486442) generated both real lockfiles and uploaded artifact 16516905418. Archive was downloaded and inspected: uv.lock 14623 bytes, flake.lock 2419 bytes. Not yet tracked.
+- Failure was before tests: editable Hatchling build raised ModuleNotFoundError: No module named 'editables'. Add editables to build-system resolution and isolate lock consistency in bootstrap shell. Emit generated public lock text in CI logs to enable exact connector-side persistence; do not log credentials or private data. Next: recover exact generated locks and commit, then inspect corrected CI. No tests or cache gates passed yet.

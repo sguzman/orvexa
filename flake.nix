@@ -32,7 +32,7 @@
           overlay
           (final: prev: {
             orvexa = prev.orvexa.overrideAttrs (old: {
-              nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem { hatchling = []; };
+              nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem { hatchling = []; editables = []; };
             });
           })
         ]);
