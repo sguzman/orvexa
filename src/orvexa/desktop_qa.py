@@ -1,5 +1,8 @@
 """Disposable GUI control regression; exercised by the installed executable."""
 from gi.repository import Gtk, GLib
+from pathlib import Path
+import os
+from orvexa.journal import Event
 
 EXACT = "  Hola — λ\n日本語  "
 
@@ -86,10 +89,62 @@ def exercise(w, phase, done):
                 assert messages[0].text == EXACT
                 b = w.reader.get_buffer()
                 assert b.get_text(b.get_start_iter(), b.get_end_iter(), True) == "You\n" + EXACT
-                w.composer.get_buffer().set_text(EXACT)
-                w.flush()
                 print("Native local authoring, draft clearing and rapid-switch transcript passed", flush=True)
-                done()
+                check_search_export()
+
+            def check_search_export():
+                def reader_text():
+                    b = w.reader.get_buffer()
+                    return b.get_text(b.get_start_iter(), b.get_end_iter(), True)
+
+                def wait_for(expected, callback):
+                    # SearchEntry debounces its signal; wait for actual rendered results.
+                    attempts = 0
+                    def poll():
+                        nonlocal attempts
+                        attempts += 1
+                        if w.search_status.get_text() == expected:
+                            callback()
+                            return False
+                        if attempts >= 100:
+                            raise AssertionError("search did not reach " + expected)
+                        return True
+                    GLib.timeout_add(30, poll)
+
+                def no_match():
+                    assert reader_text() == "No matching messages."
+                    w.search_entry.set_text("日本語")
+                    wait_for("1 matching messages", matched)
+
+                def matched():
+                    assert reader_text() == "You\n" + EXACT
+                    w.search_entry.set_text("")
+                    p = w.sessions[second][1]
+                    path = Path(os.environ["ORVEXA_TEST_ROOT"]) / "export.jsonl"
+
+                    def exported(ok):
+                        assert ok
+                        original = path.read_bytes()
+                        events = [Event.model_validate_json(line) for line in original.splitlines()]
+                        assert len(events) == 1
+                        assert events[0].text == EXACT
+                        assert str(events[0].conversation) == second
+                        assert path.stat().st_mode & 0o077 == 0
+
+                        def refused(ok):
+                            assert not ok
+                            assert path.read_bytes() == original
+                            w.composer.get_buffer().set_text(EXACT)
+                            w.flush()
+                            print("Native search, private JSONL file export and overwrite refusal passed", flush=True)
+                            done()
+
+                        w.export_to_path(p, second, str(path), callback=refused)
+
+                    w.export_to_path(p, second, str(path), callback=exported)
+
+                w.search_entry.set_text("nonexistent")
+                wait_for("0 matching messages", no_match)
 
             w.request("history", w.sessions[second][1], second, callback=history_checked)
 

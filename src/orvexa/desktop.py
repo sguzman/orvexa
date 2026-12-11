@@ -290,38 +290,59 @@ class Workspace:
                 self.search_status.set_text("Choose a local file.")
                 return
 
-            def received(data):
-                # Gio writes asynchronously; exclusive creation avoids accidental overwrite.
-                target = Gio.File.new_for_path(path)
-                def opened(source, result):
-                    try:
-                        stream = source.create_finish(result)
-                    except GLib.Error:
-                        self.search_status.set_text("Export failed: destination must be a new file.")
-                        return
-                    payload = data.encode("utf-8")
-                    def written(out, write_result):
-                        try:
-                            ok, count = out.write_all_finish(write_result)
-                            if not ok or count != len(payload):
-                                raise OSError("short export")
-                            def closed(s, close_result):
-                                try:
-                                    s.close_finish(close_result)
-                                    self.search_status.set_text("Conversation exported.")
-                                except GLib.Error:
-                                    self.search_status.set_text("Export close failed.")
-                            out.close_async(GLib.PRIORITY_DEFAULT, None, closed)
-                        except (GLib.Error, OSError):
-                            out.close_async(GLib.PRIORITY_DEFAULT, None, None)
-                            self.search_status.set_text("Export failed; destination may contain partial data.")
-                    stream.write_all_async(payload, GLib.PRIORITY_DEFAULT, None, written)
-                target.create_async(Gio.FileCreateFlags.PRIVATE, GLib.PRIORITY_DEFAULT, None, opened)
-
-            self.request("export_history", project, session, callback=received)
+            self.export_to_path(project, session, path)
 
         chooser.connect("response", response)
         chooser.show()
+
+    def export_to_path(self, project, session, path, callback=None):
+        """Write a user-selected destination exclusively; report only after close."""
+        def finished(ok, message):
+            self.search_status.set_text(message)
+            if callback is not None:
+                callback(ok)
+
+        def received(data):
+            target = Gio.File.new_for_path(path)
+            payload = data.encode("utf-8")
+
+            def opened(source, result):
+                try:
+                    stream = source.create_finish(result)
+                except GLib.Error:
+                    finished(False, "Export failed: destination must be a new file.")
+                    return
+
+                def written(out, write_result):
+                    try:
+                        ok, count = out.write_all_finish(write_result)
+                        if not ok or count != len(payload):
+                            raise OSError("short export")
+                    except (GLib.Error, OSError):
+                        def failed_close(s, close_result):
+                            try:
+                                s.close_finish(close_result)
+                            except GLib.Error:
+                                pass
+                            finished(False, "Export failed; destination may contain partial data.")
+                        out.close_async(GLib.PRIORITY_DEFAULT, None, failed_close)
+                        return
+
+                    def closed(s, close_result):
+                        try:
+                            s.close_finish(close_result)
+                        except GLib.Error:
+                            finished(False, "Export close failed.")
+                            return
+                        finished(True, "Conversation exported.")
+
+                    out.close_async(GLib.PRIORITY_DEFAULT, None, closed)
+
+                stream.write_all_async(payload, GLib.PRIORITY_DEFAULT, None, written)
+
+            target.create_async(Gio.FileCreateFlags.PRIVATE, GLib.PRIORITY_DEFAULT, None, opened)
+
+        self.request("export_history", project, session, callback=received)
 
     def render_history(self, messages):
         buffer = self.reader.get_buffer()
