@@ -20,9 +20,14 @@ def exercise(w, phase, done):
         assert len(w.sessions) == 2
         assert w.sessions[w.current][2] == "Renamed conversation"
         assert text() == EXACT
-        assert not w.failed
-        print("Separate process restored project, conversation, selection and Unicode draft", flush=True)
-        done()
+        session = w.current
+        def verify(messages):
+            assert len(messages) == 1
+            assert messages[0].text == EXACT
+            assert not w.failed
+            print("Separate process restored project, conversation, selection, Unicode draft and transcript", flush=True)
+            done()
+        w.request("history", w.sessions[session][1], session, callback=verify)
         return
 
     first = w.current
@@ -64,7 +69,29 @@ def exercise(w, phase, done):
             assert snapshot[2] == second
             assert not w.failed
             print("Native dialog create/rename/cancel/validation and selection passed", flush=True)
-            done()
+            w.ready_callback = authored
+            assert w.submit_button.get_sensitive()
+            w.submit_button.emit("clicked")
+
+        def authored(_):
+            w.ready_callback = None
+            assert w.current == second
+            assert text() == ""
+            assert not w.submit_button.get_sensitive()
+            w.controls[("select", first)].emit("clicked")
+            w.controls[("select", second)].emit("clicked")
+
+            def history_checked(messages):
+                assert len(messages) == 1
+                assert messages[0].text == EXACT
+                b = w.reader.get_buffer()
+                assert b.get_text(b.get_start_iter(), b.get_end_iter(), True) == "You\n" + EXACT
+                w.composer.get_buffer().set_text(EXACT)
+                w.flush()
+                print("Native local authoring, draft clearing and rapid-switch transcript passed", flush=True)
+                done()
+
+            w.request("history", w.sessions[second][1], second, callback=history_checked)
 
         w.request("snapshot", callback=verified)
 
