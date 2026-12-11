@@ -47,6 +47,7 @@
         pydantic = pythonSet.pydantic;
         pytest = pythonSet.pytest;
       };
+      apps.${system}.default = { type = "app"; program = "${runtime}/bin/orvexa"; };
       devShells.${system} = {
         bootstrap = pkgs.mkShell {
           packages = [ python pkgs.uv pkgs.git ];
