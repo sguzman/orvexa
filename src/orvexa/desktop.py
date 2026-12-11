@@ -16,6 +16,7 @@ class Workspace:
         self.worker = worker
         self.ready_callback = ready_callback
         self.current = None
+        self.history_generation = 0
         self.sessions = {}
         self.loading = False
         self.mutating = False
@@ -50,7 +51,7 @@ class Workspace:
         center.append(self.title)
         center.append(Gtk.Label(label="Local workspace · No provider connected", xalign=0))
         self.reader = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        self.reader.get_buffer().set_text("Conversation history is not connected yet.")
+        self.reader.get_buffer().set_text("Loading conversation history…")
         self.reader.set_left_margin(14)
         self.reader.set_right_margin(14)
         self.reader.set_top_margin(14)
@@ -221,6 +222,34 @@ class Workspace:
         self.composer.get_buffer().set_text(row[3] if row else "")
         self.composer.set_sensitive(row is not None)
         self.loading = False
+        self.load_history()
+
+    def load_history(self):
+        self.history_generation += 1
+        generation = self.history_generation
+        session = self.current
+        row = self.sessions.get(session)
+        self.reader.get_buffer().set_text("Loading conversation history…" if row else "No conversation selected.")
+        if row is None:
+            return
+
+        def received(messages):
+            if generation != self.history_generation or self.current != session:
+                return
+            self.render_history(messages)
+
+        self.request("history", row[1], session, callback=received)
+
+    def render_history(self, messages):
+        buffer = self.reader.get_buffer()
+        if not messages:
+            buffer.set_text("No messages yet.")
+            return
+        parts = []
+        for message in messages:
+            label = "You" if message.role == "user" else ("Local mock" if message.local_mock else "Assistant")
+            parts.append(label + "\n" + message.text)
+        buffer.set_text("\n\n".join(parts))
 
     def changed(self, buffer):
         if self.loading or self.current is None:
@@ -277,6 +306,9 @@ def main():
     path = root / "catalog.sqlite"
     if path.is_symlink() or (path.exists() and (path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077)):
         raise SystemExit("Orvexa catalog must be private and owned by current user")
+    journal_path = root / "events.sqlite"
+    if journal_path.is_symlink() or (journal_path.exists() and (journal_path.stat().st_uid != os.getuid() or journal_path.stat().st_mode & 0o077)):
+        raise SystemExit("Orvexa journal must be private and owned by current user")
     os.umask(0o077)
     worker = WorkspaceWorker(path)
     app = Gtk.Application(application_id="io.github.sguzman.Orvexa", flags=Gio.ApplicationFlags.NON_UNIQUE if smoke or phase else Gio.ApplicationFlags.FLAGS_NONE)
