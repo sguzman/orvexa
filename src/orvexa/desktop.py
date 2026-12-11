@@ -22,6 +22,9 @@ class Workspace:
         self.pending = None
         self.revision = 0
         self.failed = False
+        self.writes = []
+        self.dialog = None
+        self.dialog_entry = None
         self.window = Gtk.ApplicationWindow(application=app, title="Orvexa")
         self.window.set_default_size(1220, 740)
         header = Gtk.HeaderBar()
@@ -59,6 +62,9 @@ class Workspace:
 
     def request(self, operation, *args, callback=None):
         future = self.worker.submit(operation, *args)
+        if operation in ("save_draft", "select", "create_project", "create_session", "rename_project", "rename_session"):
+            self.writes = [f for f in self.writes if not f.done() or f.exception() is not None]
+            self.writes.append(future)
 
         def complete():
             try:
@@ -75,7 +81,9 @@ class Workspace:
 
     def restore(self, snapshot):
         projects, sessions, selected = snapshot
+        self.projects = dict(projects)
         self.sessions = {row[0]: list(row) for row in sessions}
+        self.controls = {}
         child = self.rail.get_first_child()
         while child is not None:
             next_child = child.get_next_sibling()
@@ -84,6 +92,7 @@ class Workspace:
         new_project = Gtk.Button(label="+ Project")
         new_project.connect("clicked", lambda _: self.ask_name("New project", "", self.create_project))
         self.rail.append(new_project)
+        self.controls["new_project"] = new_project
         for project, name in projects:
             heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
             label = Gtk.Label(label=name, xalign=0, hexpand=True)
@@ -91,10 +100,12 @@ class Workspace:
             rename = Gtk.Button(label="Rename")
             rename.connect("clicked", lambda _, p=project, n=name: self.ask_name("Rename project", n, lambda value: self.mutate("rename_project", p, value)))
             heading.append(rename)
+            self.controls[("rename_project", project)] = rename
             self.rail.append(heading)
             add = Gtk.Button(label="+ Conversation")
             add.connect("clicked", lambda _, p=project: self.ask_name("New conversation", "", lambda value: self.mutate("create_session", p, value)))
             self.rail.append(add)
+            self.controls[("new_session", project)] = add
             for session, owner, title, draft in sessions:
                 if owner == project:
                     button = Gtk.Button(label=title)
@@ -106,6 +117,8 @@ class Workspace:
                     rename = Gtk.Button(label="Rename")
                     rename.connect("clicked", lambda _, p=project, k=session, n=title: self.ask_name("Rename conversation", n, lambda value: self.mutate("rename_session", p, k, value)))
                     line.append(rename)
+                    self.controls[("rename_session", session)] = rename
+                    self.controls[("select", session)] = button
                     self.rail.append(line)
         self.show_session(selected)
         if not self.failed:
@@ -120,11 +133,13 @@ class Workspace:
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Save", Gtk.ResponseType.OK)
         entry = Gtk.Entry(text=initial, activates_default=True)
+        self.dialog, self.dialog_entry = dialog, entry
         dialog.get_content_area().append(entry)
         dialog.set_default_response(Gtk.ResponseType.OK)
 
         def response(_dialog, code):
             value = entry.get_text()
+            self.dialog, self.dialog_entry = None, None
             dialog.destroy()
             if code == Gtk.ResponseType.OK:
                 if not value.strip():
@@ -219,9 +234,12 @@ class Workspace:
 
 def main():
     smoke = "--smoke" in sys.argv[1:]
+    phase = next((arg.split("=", 1)[1] for arg in sys.argv[1:] if arg.startswith("--test-restart=")), None)
+    if phase not in (None, "write", "read") or (phase and not os.environ.get("ORVEXA_TEST_ROOT")):
+        raise SystemExit("restart test requires write/read and isolated ORVEXA_TEST_ROOT")
     narrow = "--narrow" in sys.argv[1:]
     disposable = TemporaryDirectory(prefix="orvexa-smoke-") if smoke else None
-    root = Path(disposable.name) if disposable else Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "orvexa"
+    root = Path(os.environ["ORVEXA_TEST_ROOT"]) if phase else (Path(disposable.name) if disposable else Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "orvexa")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
         raise SystemExit("Orvexa catalog directory must be private and owned by current user")
@@ -230,7 +248,7 @@ def main():
         raise SystemExit("Orvexa catalog must be private and owned by current user")
     os.umask(0o077)
     worker = WorkspaceWorker(path)
-    app = Gtk.Application(application_id="io.github.sguzman.Orvexa", flags=Gio.ApplicationFlags.NON_UNIQUE if smoke else Gio.ApplicationFlags.FLAGS_NONE)
+    app = Gtk.Application(application_id="io.github.sguzman.Orvexa", flags=Gio.ApplicationFlags.NON_UNIQUE if smoke or phase else Gio.ApplicationFlags.FLAGS_NONE)
     passed = False
     workspace = None
 
@@ -241,6 +259,14 @@ def main():
             return
 
         def check(w):
+            if phase:
+                from orvexa.desktop_qa import exercise
+                def done():
+                    nonlocal passed
+                    passed = True
+                    application.quit()
+                exercise(w, phase, done)
+                return
             if not smoke:
                 return
             first = w.current
@@ -280,7 +306,7 @@ def main():
         if narrow:
             workspace.window.set_default_size(930, 740)
         workspace.window.present()
-        if smoke:
+        if smoke or phase:
             GLib.timeout_add_seconds(15, application.quit)
 
     app.connect("activate", activate)
@@ -292,5 +318,12 @@ def main():
         worker.close()
         if disposable is not None:
             disposable.cleanup()
-    if result or (smoke and not passed):
+    if workspace is not None:
+        for future in workspace.writes:
+            try:
+                future.result()
+            except Exception as exc:
+                print("Workspace write failed: " + type(exc).__name__, file=sys.stderr)
+                result = 1
+    if result or ((smoke or phase) and not passed):
         raise SystemExit(result or 1)

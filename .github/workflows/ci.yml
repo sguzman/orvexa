@@ -55,6 +55,14 @@ jobs:
           timeout 30s xvfb-run -a result-desktop/bin/orvexa-desktop --smoke
           timeout 30s xvfb-run -a nix develop --no-update-lock-file -c orvexa-desktop --smoke
           timeout 30s xvfb-run -a result-desktop/bin/orvexa-desktop --smoke --narrow
+      - name: Native controls and separate-process persistence
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ORVEXA_TEST_ROOT=$(mktemp -d)
+          trap 'rm -rf "$ORVEXA_TEST_ROOT"' EXIT
+          timeout 30s xvfb-run -a result-desktop/bin/orvexa-desktop --test-restart=write
+          timeout 30s xvfb-run -a result-desktop/bin/orvexa-desktop --test-restart=read
       - name: Native workspace screenshots
         run: xvfb-run -a -s "-screen 0 1600x1000x24" bash scripts/capture-workspace.sh result-desktop/bin/orvexa-desktop screenshots
       - name: Upload actual workspace screenshots
