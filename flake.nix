@@ -37,7 +37,10 @@
             });
             pygobject = prev.pygobject.overrideAttrs (old: {
               nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config pkgs.ninja ] ++ final.resolveBuildSystem { meson-python = []; };
-              buildInputs = (old.buildInputs or []) ++ [ pkgs.glib pkgs.gobject-introspection pkgs.cairo pkgs.libffi ];
+              buildInputs = (old.buildInputs or []) ++ [ pkgs.glib pkgs.gobject-introspection pkgs.cairo pkgs.libffi final.pycairo ];
+              preBuild = (old.preBuild or "") + ''
+                export CFLAGS="-I${final.pycairo}/${python.sitePackages}/cairo/include $CFLAGS"
+              '';
             });
             orvexa = prev.orvexa.overrideAttrs (old: {
               nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem { hatchling = []; editables = []; };
