@@ -30,8 +30,30 @@ def main():
     sessions = home / "sessions"
     workspace.mkdir()
     sessions.mkdir()
+    # Startup requires a selected model even when no inference is requested.
+    # Reserve a loopback port without listening: no provider can answer.
+    reserved = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    reserved.bind(("127.0.0.1", 0))
+    port = reserved.getsockname()[1]
+    config = home / ".omp" / "agent"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "models.yml").write_text(
+        f"""providers:
+  orvexa-fixture:
+    baseUrl: http://127.0.0.1:{port}/v1
+    api: openai-completions
+    apiKey: orvexa-synthetic-not-a-secret
+    models:
+      - id: fixture
+        name: Orvexa fixture
+        reasoning: false
+        input: [text]
+        cost: {{input: 0, output: 0, cacheRead: 0, cacheWrite: 0}}
+        contextWindow: 8192
+        maxTokens: 512
+""", encoding="utf-8")
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
-    args = [binary, "--mode", "rpc", "--no-ui", "--no-tools", "--no-extensions",
+    args = [binary, "--model", "orvexa-fixture/fixture", "--mode", "rpc", "--no-ui", "--no-tools", "--no-extensions",
             "--no-skills", "--no-context-files", "--no-rules", "--no-title",
             "--session-dir", str(sessions), "--session-id", first]
     with tempfile.TemporaryFile() as stderr:
@@ -95,6 +117,8 @@ def main():
         def check_state(expected):
             data = request("get_state")
             assert data["sessionId"] == expected, data
+            assert data["model"]["provider"] == "orvexa-fixture", data
+            assert data["model"]["id"] == "fixture", data
             assert data["isStreaming"] is False, data
             assert data["messageCount"] == 0, data
             assert Path(data["sessionFile"]).resolve().is_relative_to(sessions.resolve()), data
