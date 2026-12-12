@@ -1,0 +1,46 @@
+# Design fixture only. Not executable until schema and backend validation exist.
+version: 1
+name: research-team
+backend: default
+execution:
+  mode: dry-run
+  max_parallel: 2
+  max_rounds: 3
+  live_dispatch: require-approval
+profiles:
+  director:
+    harness: codex
+    model: harness-default
+    auth: local-reference
+  researcher:
+    harness: opencode
+    model: local-research
+    auth: local-reference
+  reviewer:
+    harness: goose
+    model: local-review
+    auth: local-reference
+agents:
+  lead:
+    profile: director
+    instructions: instructions/director.md
+  worker:
+    profile: researcher
+    instructions: instructions/researcher.md
+  critic:
+    profile: reviewer
+    instructions: instructions/reviewer.md
+topology:
+  entry: lead
+  edges:
+    - {from: lead, to: worker, kind: delegate}
+    - {from: lead, to: critic, kind: delegate}
+    - {from: worker, to: lead, kind: report}
+    - {from: critic, to: lead, kind: review}
+tools:
+  default: deny
+  approved_sets: []
+acceptance:
+  require_evidence: true
+  require_review: true
+  human_qa: when-required
