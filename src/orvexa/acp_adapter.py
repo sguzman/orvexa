@@ -19,11 +19,37 @@ class MockClient(Client):
         self.active = False
         self.invalid = False
         self.size = 0
+        self.lock = asyncio.Lock()
 
     async def request_permission(self, session_id, tool_call, options, **kwargs):
         return RequestPermissionResponse(outcome=DeniedOutcome())
 
+    async def read_text_file(self, *args, **kwargs):
+        raise PermissionError("file access denied")
+
+    async def write_text_file(self, *args, **kwargs):
+        raise PermissionError("file access denied")
+
+    async def create_terminal(self, *args, **kwargs):
+        raise PermissionError("terminal access denied")
+
+    async def terminal_output(self, *args, **kwargs):
+        raise PermissionError("terminal access denied")
+
+    async def release_terminal(self, *args, **kwargs):
+        raise PermissionError("terminal access denied")
+
+    async def wait_for_terminal_exit(self, *args, **kwargs):
+        raise PermissionError("terminal access denied")
+
+    async def kill_terminal(self, *args, **kwargs):
+        raise PermissionError("terminal access denied")
+
     async def session_update(self, session_id, update, **kwargs):
+        async with self.lock:
+            await self._update(session_id, update)
+
+    async def _update(self, session_id, update):
         if not self.active or session_id != self.session_id:
             self.invalid = True
             return
@@ -84,9 +110,10 @@ async def run_mock(worker, project, session, authored, *, timeout=15):
                     client.active = True
                     response = await conn.prompt(session_id=remote.session_id,
                                                  prompt=[TextContentBlock(text=message.text)])
-                    client.active = False
-                    if client.invalid or response.stop_reason != "end_turn":
-                        raise ValueError("unexpected mock observation")
+                    async with client.lock:
+                        client.active = False
+                        if client.invalid or response.stop_reason != "end_turn":
+                            raise ValueError("unexpected mock observation")
         return await observe("completed")
     except asyncio.CancelledError:
         await observe("unknown" if dispatched else "cancelled")
