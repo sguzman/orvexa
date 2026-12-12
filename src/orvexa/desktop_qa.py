@@ -5,6 +5,12 @@ import os
 from orvexa.journal import Event
 
 EXACT = "  Hola — λ\n日本語  "
+MOCK_EXACT = "  Mock — λ\n日本語  "
+
+
+def reader_text(w):
+    b = w.reader.get_buffer()
+    return b.get_text(b.get_start_iter(), b.get_end_iter(), True)
 
 
 def exercise(w, phase, done):
@@ -25,11 +31,19 @@ def exercise(w, phase, done):
         assert text() == EXACT
         session = w.current
         def verify(messages):
-            assert len(messages) == 1
+            assert len(messages) == 2
             assert messages[0].text == EXACT
+            assert messages[1].text == MOCK_EXACT
             assert not w.failed
-            print("Separate process restored project, conversation, selection, Unicode draft and transcript", flush=True)
-            done()
+            def restored(turns):
+                assert len(turns) == 1
+                assert turns[0].authored == messages[1].id
+                assert turns[0].state == "completed"
+                assert turns[0].text == "[mock] " + MOCK_EXACT
+                assert "ACP mock · completed\n" + turns[0].text in reader_text(w)
+                print("Separate process restored workspace, draft and completed ACP response", flush=True)
+                done()
+            w.request("list_turns", w.sessions[session][1], session, callback=restored)
         w.request("history", w.sessions[session][1], session, callback=verify)
         return
 
@@ -134,10 +148,8 @@ def exercise(w, phase, done):
                         def refused(ok):
                             assert not ok
                             assert path.read_bytes() == original
-                            w.composer.get_buffer().set_text(EXACT)
-                            w.flush()
                             print("Native search, private JSONL file export and overwrite refusal passed", flush=True)
-                            done()
+                            check_mock(w, done)
 
                         w.export_to_path(p, second, str(path), callback=refused)
 
@@ -151,3 +163,38 @@ def exercise(w, phase, done):
         w.request("snapshot", callback=verified)
 
     w.ready_callback = project_created
+
+
+def check_mock(w, done):
+    session = w.current
+    project = w.sessions[session][1]
+    w.composer.get_buffer().set_text(MOCK_EXACT)
+    assert w.mock_button.get_sensitive()
+    w.mock_button.emit("clicked")
+    assert w.mutating
+    assert not w.mock_button.get_sensitive()
+    attempts = 0
+
+    def poll():
+        nonlocal attempts
+        attempts += 1
+        if not w.mutating and "ACP mock · completed\n[mock] " + MOCK_EXACT in reader_text(w):
+            assert not w.cancel_button.get_sensitive()
+            assert w.composer.get_sensitive()
+            assert w.sessions[session][3] == ""
+            def verify(turns):
+                assert len(turns) == 1
+                assert turns[0].state == "completed"
+                assert turns[0].text == "[mock] " + MOCK_EXACT
+                assert not w.failed
+                w.composer.get_buffer().set_text(EXACT)
+                w.flush()
+                print("Native Run mock control, durable Unicode response and composer restoration passed", flush=True)
+                done()
+            w.request("list_turns", project, session, callback=verify)
+            return False
+        if attempts >= 200:
+            raise AssertionError("native mock did not complete")
+        return True
+
+    GLib.timeout_add(30, poll)
