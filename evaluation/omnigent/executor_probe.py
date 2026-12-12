@@ -51,6 +51,36 @@ async def exercise(url):
         assert PROMPT in str(requests[0])
     print("Real Omnigent executor: exact Unicode streaming and terminal result passed", flush=True)
 
+async def cli_probe(url, root, env):
+    # Public CLI one-shot, patterned after upstream's pinned per-harness E2E.
+    # --no-session intentionally exercises only the ephemeral path.
+    model = "mock-harness-orvexa-cli"
+    prompt = "Orvexa public CLI synthetic prompt"
+    answer = "Orvexa CLI result λ 日本語"
+    async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=10) as http:
+        (await http.post("/mock/reset")).raise_for_status()
+        (await http.post("/mock/configure", json={
+            "key": model, "responses": [{"text": answer, "stream": True}],
+        })).raise_for_status()
+        fixture = root / "cli-agent.yaml"
+        fixture.write_text("name: orvexa-cli-probe\\nprompt: Reply to the synthetic prompt. No tools.\\n".replace("\\n", "\n"), encoding="utf-8")
+        cli_env = {**env, "OPENAI_BASE_URL": url + "/v1",
+                   "OPENAI_API_KEY": "mock-only", "OMNIGENT_AUTH_ENABLED": "0"}
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [sys.executable, "-m", "omnigent", "run", str(fixture),
+             "--model", model, "--harness", "openai-agents",
+             "-p", prompt, "--no-log", "--no-session"],
+            cwd=root, env=cli_env, capture_output=True, text=True, timeout=90,
+        )
+        assert result.returncode == 0, (result.returncode, result.stderr[-4000:])
+        assert answer in result.stdout, repr(result.stdout[-4000:])
+        requests = (await http.get("/mock/requests")).json()["requests"]
+        assert any(prompt in str(request) and request.get("model") == model
+                   for request in requests), requests
+    print("Public CLI synthetic one-shot passed", flush=True)
+
+
 def main():
     assert len(sys.argv) == 3
     assert os.readlink("/proc/self/ns/net") != sys.argv[2]
@@ -80,6 +110,7 @@ def main():
                 else:
                     raise RuntimeError("mock provider startup failed")
             asyncio.run(asyncio.wait_for(exercise(url), 40))
+            asyncio.run(cli_probe(url, Path(directory), env))
         finally:
             if process.poll() is None:
                 process.terminate()
