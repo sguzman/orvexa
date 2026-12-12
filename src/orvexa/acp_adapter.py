@@ -88,12 +88,43 @@ async def run_mock(worker, project, session, authored, *, timeout=15):
                           authored=authored, kind=kind, text=text)
         return await call("append_turn", project, session, event)
 
-    await observe("intent")
-    dispatched = False
+    # Shield journal writes from task cancellation and drain before classifying.
+    pending = []
+    original_observe = observe
+
+    async def observe(kind, text=""):
+        task = asyncio.create_task(original_observe(kind, text))
+        pending.append(task)
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if task.done() and not task.cancelled() and task.exception() is None:
+                pending.remove(task)
+
     client = MockClient(observe)
     # Only package source and interpreter paths; no provider credentials inherited.
     env = {"PATH": os.defpath, "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
            "PYTHONIOENCODING": "utf-8"}
+    async def settle():
+        for task in tuple(pending):
+            await asyncio.shield(task)
+        view = await call("turn_view", project, session, turn)
+        return view
+
+    async def finish_interrupted(cancelled=False):
+        view = await settle()
+        if view.state in ("dispatch", "chunk"):
+            return await observe("unknown")
+        if view.state == "intent":
+            return await observe("cancelled" if cancelled else "failed")
+        return view
+
+    # Reject a reused authored message before entering transport error handling.
+    try:
+        await observe("intent")
+    except asyncio.CancelledError:
+        await finish_interrupted(cancelled=True)
+        raise
     try:
         with TemporaryDirectory(prefix="orvexa-acp-") as cwd:
             env["HOME"] = cwd
@@ -106,7 +137,6 @@ async def run_mock(worker, project, session, authored, *, timeout=15):
                     remote = await conn.new_session(cwd=cwd, mcp_servers=[])
                     client.session_id = remote.session_id
                     await observe("dispatch")
-                    dispatched = True
                     client.active = True
                     response = await conn.prompt(session_id=remote.session_id,
                                                  prompt=[TextContentBlock(text=message.text)])
@@ -116,7 +146,9 @@ async def run_mock(worker, project, session, authored, *, timeout=15):
                             raise ValueError("unexpected mock observation")
         return await observe("completed")
     except asyncio.CancelledError:
-        await observe("unknown" if dispatched else "cancelled")
+        client.active = False
+        await finish_interrupted(cancelled=True)
         raise
     except Exception:
-        return await observe("unknown" if dispatched else "failed")
+        client.active = False
+        return await finish_interrupted()
