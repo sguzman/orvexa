@@ -293,6 +293,60 @@ async def delegation_probe(url, root, env):
                         "parent_items": snapshot.items[-12:],
                         "captured_models": [req.get("model") for req in captured],
                     })[-12000:])
+
+                # Interrupt a genuinely in-flight provider request, not an idle session.
+                held_prompt = "ORVEXA_INTERRUPT_HELD"
+                late_answer = "ORVEXA_MUST_NOT_COMMIT_LATE"
+                next_prompt = "ORVEXA_AFTER_INTERRUPT"
+                next_answer = "ORVEXA_RECOVERED_AFTER_INTERRUPT"
+                (await http.post("/mock/reset")).raise_for_status()
+                (await http.post("/mock/configure", json={
+                    "key": parent_model,
+                    "responses": [{"text": late_answer, "block": True},
+                                  {"text": next_answer}],
+                })).raise_for_status()
+                async def send(text):
+                    ack = await client.sessions.post_event(parent, {
+                        "type": "message", "data": {"role": "user",
+                            "content": [{"type": "input_text", "text": text}]}})
+                    assert ack.get("item_id"), ack
+                await send(held_prompt)
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline:
+                    gate = await http.get("/gate/pending")
+                    gate.raise_for_status()
+                    if gate.json()["pending"]:
+                        break
+                    await asyncio.sleep(0.2)
+                else:
+                    raise AssertionError("provider never held interrupt test request")
+                try:
+                    await client.sessions.interrupt(parent)
+                finally:
+                    (await http.post("/gate/release")).raise_for_status()
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline:
+                    snap = await client.sessions.get(parent)
+                    assert late_answer not in str(snap.items), "late response committed"
+                    if snap.status == "idle":
+                        break
+                    await asyncio.sleep(0.2)
+                else:
+                    raise AssertionError("interrupt did not settle: " + snap.status)
+                await send(next_prompt)
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    snap = await client.sessions.get(parent)
+                    assert late_answer not in str(snap.items), "late response committed"
+                    if next_answer in str(snap.items) and snap.status == "idle":
+                        break
+                    await asyncio.sleep(0.2)
+                else:
+                    raise AssertionError("post-interrupt turn did not complete: " + str(snap.items)[-3000:])
+                calls = (await http.get("/mock/requests")).json()["requests"]
+                assert any(held_prompt in str(req) and req.get("model") == parent_model for req in calls)
+                assert any(next_prompt in str(req) and req.get("model") == parent_model for req in calls)
+                print("In-flight SDK interrupt, late-result rejection and subsequent turn passed", flush=True)
         finally:
             cleanup = await asyncio.to_thread(
                 subprocess.run, command + ["stop"], cwd=root, env=cli_env,
