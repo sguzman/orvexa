@@ -81,6 +81,67 @@ async def cli_probe(url, root, env):
     print("Public CLI synthetic one-shot passed", flush=True)
 
 
+async def persistent_probe(url, root, env):
+    model = "mock-harness-orvexa-persistent"
+    prompt = "Orvexa persistent synthetic prompt"
+    answer = "Orvexa persistent result λ 日本語"
+    from omnigent_client import OmnigentClient
+    async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=10) as http:
+        (await http.post("/mock/reset")).raise_for_status()
+        (await http.post("/mock/configure", json={
+            "key": model, "match": prompt,
+            "responses": [{"text": answer, "stream": True}],
+        })).raise_for_status()
+        fixture = root / "persistent-agent.yaml"
+        fixture.write_text("name: orvexa-persistent-probe\\nprompt: Reply to the synthetic prompt. No tools.\\n".replace("\\n", "\n"), encoding="utf-8")
+        # Explicit independent HOME and mock credentials. The managed CLI server
+        # is allowed to persist only within this disposable evaluation directory.
+        cli_env = {**env, "OPENAI_BASE_URL": url + "/v1",
+                   "OPENAI_API_KEY": "mock-only", "OMNIGENT_AUTH_ENABLED": "0",
+                   "OMNIGENT_ACCOUNTS_AUTO_OPEN": "0"}
+        command = [sys.executable, "-m", "omnigent"]
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run,
+                command + ["run", str(fixture), "--model", model,
+                           "--harness", "openai-agents", "-p", prompt, "--no-log"],
+                cwd=root, env=cli_env, capture_output=True, text=True, timeout=120,
+            )
+            assert result.returncode == 0, (result.returncode, result.stderr[-4000:])
+            assert answer in result.stdout, repr(result.stdout[-4000:])
+            # Read the managed endpoint through the pinned upstream helper,
+            # in a separate process so its HOME-derived paths are correct.
+            endpoint = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-c",
+                 "from omnigent.host.local_server import local_server_url_if_healthy; print(local_server_url_if_healthy() or '')"],
+                cwd=root, env=cli_env, capture_output=True, text=True, timeout=10,
+            )
+            endpoint.check_returncode()
+            base = endpoint.stdout.strip()
+            assert base.startswith("http://127.0.0.1:"), repr(base)
+            async with OmnigentClient(base_url=base, timeout=10) as client:
+                rows = await client.sessions.list()
+                matches = []
+                for row in rows:
+                    snapshot = await client.sessions.get(row.id)
+                    if answer in str(snapshot.items):
+                        matches.append(snapshot)
+                assert len(matches) == 1, len(matches)
+                assert prompt in str(matches[0].items)
+                assert matches[0].items
+            captured = (await http.get("/mock/requests")).json()["requests"]
+            assert any(prompt in str(request) and request.get("model") == model
+                       for request in captured), captured
+            print("Persistent CLI execution and SDK transcript readback passed", flush=True)
+        finally:
+            cleanup = await asyncio.to_thread(
+                subprocess.run, command + ["stop"], cwd=root, env=cli_env,
+                capture_output=True, text=True, timeout=30,
+            )
+            assert cleanup.returncode == 0, cleanup.stderr[-4000:]
+
+
 def main():
     assert len(sys.argv) == 3
     assert os.readlink("/proc/self/ns/net") != sys.argv[2]
@@ -111,6 +172,7 @@ def main():
                     raise RuntimeError("mock provider startup failed")
             asyncio.run(asyncio.wait_for(exercise(url), 40))
             asyncio.run(cli_probe(url, Path(directory), env))
+            asyncio.run(persistent_probe(url, Path(directory), env))
         finally:
             if process.poll() is None:
                 process.terminate()
