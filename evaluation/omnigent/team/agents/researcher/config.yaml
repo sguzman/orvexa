@@ -1,0 +1,7 @@
+spec_version: 1
+name: researcher
+executor:
+  type: omnigent
+  config:
+    harness: opencode-native
+prompt: Parser fixture only. Never execute.

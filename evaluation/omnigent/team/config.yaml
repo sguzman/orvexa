@@ -1,0 +1,11 @@
+spec_version: 1
+name: orvexa-team-probe
+executor:
+  type: omnigent
+  config:
+    harness: claude-sdk
+prompt: Parser fixture only. Never execute.
+tools:
+  agents:
+    - researcher
+    - reviewer

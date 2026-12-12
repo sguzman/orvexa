@@ -41,4 +41,6 @@ jobs:
           root=$(mktemp -d)
           trap 'rm -rf "$root"' EXIT
           env -i HOME="$root" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_CACHE_HOME="$root/cache" timeout 30s result-omnigent/bin/python evaluation/omnigent/probe.py
+          env -i HOME="$root" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_CACHE_HOME="$root/cache" timeout 30s result-omnigent/bin/omnigent --version
+          env -i HOME="$root" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_CACHE_HOME="$root/cache" timeout 30s result-omnigent/bin/omnigent --help
           git diff --exit-code -- uv.lock flake.lock
