@@ -32,6 +32,8 @@ jobs:
         run: |
           git add evaluation/omnigent/uv.lock
           nix build --no-update-lock-file .#omnigent-evaluation -o result-omnigent
+      - name: Require tracked evaluation lock
+        run: git ls-files --error-unmatch evaluation/omnigent/uv.lock && git diff --cached --exit-code -- evaluation/omnigent/uv.lock
       - name: Offline parser probe
         shell: bash
         run: |
