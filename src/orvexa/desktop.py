@@ -1,5 +1,7 @@
 """Native workspace backed by a single asynchronous catalog worker."""
+import asyncio
 import os
+import threading
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +12,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Gio, Pango
 from orvexa.worker import WorkspaceWorker
+from orvexa.acp_adapter import run_mock
 
 
 class Workspace:
@@ -17,6 +20,11 @@ class Workspace:
         self.worker = worker
         self.ready_callback = ready_callback
         self.current = None
+        self.agent_thread = None
+        self.agent_loop = None
+        self.agent_task = None
+        self.agent_cancel = threading.Event()
+        self.agent_refresh = None
         self.history_generation = 0
         self.sessions = {}
         self.loading = False
@@ -53,10 +61,10 @@ class Workspace:
         center.append(Gtk.Label(label="Local workspace · No provider connected", xalign=0))
         tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.search_entry = Gtk.SearchEntry(hexpand=True)
-        self.search_entry.set_placeholder_text("Search this conversation")
+        self.search_entry.set_placeholder_text("Search authored / legacy messages")
         self.search_entry.connect("search-changed", lambda _: self.load_history())
         tools.append(self.search_entry)
-        self.export_button = Gtk.Button(label="Export JSONL", sensitive=False)
+        self.export_button = Gtk.Button(label="Export messages JSONL", sensitive=False)
         self.export_button.connect("clicked", self.export_history)
         tools.append(self.export_button)
         self.search_status = Gtk.Label(xalign=0)
@@ -82,6 +90,13 @@ class Workspace:
         self.submit_button.set_tooltip_text("Save message to local history; no provider request")
         self.submit_button.connect("clicked", self.submit_local)
         actions.append(self.submit_button)
+        self.mock_button = Gtk.Button(label="Run mock", sensitive=False)
+        self.mock_button.set_tooltip_text("Commit draft and run the built-in local echo agent; no provider")
+        self.mock_button.connect("clicked", lambda _: self.submit_local(None, run_agent=True))
+        actions.append(self.mock_button)
+        self.cancel_button = Gtk.Button(label="Cancel", sensitive=False)
+        self.cancel_button.connect("clicked", lambda _: self.cancel_agent())
+        actions.append(self.cancel_button)
         center.append(actions)
         self.composer.get_buffer().connect("changed", self.changed)
         self.request("seed", callback=self.restore)
@@ -368,13 +383,15 @@ class Workspace:
 
     def update_submit(self):
         row = self.sessions.get(self.current)
-        self.submit_button.set_sensitive(bool(row and row[3].strip() and not self.mutating and not self.failed))
+        enabled = bool(row and row[3].strip() and not self.mutating and not self.failed)
+        self.submit_button.set_sensitive(enabled)
+        self.mock_button.set_sensitive(enabled and len(row[3].encode("utf-8")) <= 256 * 1024)
 
-    def submit_local(self, _button):
+    def submit_local(self, _button, run_agent=False):
         if self.mutating or self.failed or self.current is None:
             return
         session, project, _, draft = self.sessions[self.current]
-        if not draft.strip():
+        if not draft.strip() or (run_agent and len(draft.encode("utf-8")) > 256 * 1024):
             return
         self.flush()
         self.revision += 1
@@ -389,6 +406,8 @@ class Workspace:
             self.mutating = False
             self.rail.set_sensitive(True)
             self.restore(snapshot)
+            if run_agent:
+                self.start_agent(project, session, identity)
 
         def accepted(_messages):
             self.request("snapshot", callback=restored)
@@ -405,6 +424,72 @@ class Workspace:
             return False
 
         future.add_done_callback(lambda _: GLib.idle_add(recover))
+
+    def start_agent(self, project, session, identity):
+        self.mutating = True
+        self.rail.set_sensitive(False)
+        self.composer.set_sensitive(False)
+        self.update_submit()
+        self.cancel_button.set_sensitive(True)
+        self.agent_cancel.clear()
+        self.status.set_text("Running local mock…")
+
+        def refresh():
+            if self.current == session:
+                self.load_history()
+            return True
+
+        def finished(outcome):
+            if self.agent_refresh is not None:
+                GLib.source_remove(self.agent_refresh)
+                self.agent_refresh = None
+            self.cancel_button.set_sensitive(False)
+            self.mutating = False
+            self.rail.set_sensitive(True)
+            self.composer.set_sensitive(True)
+            self.update_submit()
+            self.load_history()
+            self.status.set_text("Local mock: " + outcome)
+            return False
+
+        def run():
+            async def execute():
+                self.agent_loop = asyncio.get_running_loop()
+                self.agent_task = asyncio.create_task(run_mock(self.worker, project, session, identity))
+                if self.agent_cancel.is_set():
+                    self.agent_task.cancel()
+                try:
+                    view = await self.agent_task
+                    return view.state
+                except asyncio.CancelledError:
+                    return "cancel requested; see durable history"
+                finally:
+                    self.agent_task = None
+                    self.agent_loop = None
+            try:
+                outcome = asyncio.run(execute())
+            except Exception as exc:
+                outcome = "error (" + type(exc).__name__ + ")"
+            GLib.idle_add(finished, outcome)
+
+        self.agent_refresh = GLib.timeout_add(250, refresh)
+        self.agent_thread = threading.Thread(target=run, name="orvexa-mock")
+        self.agent_thread.start()
+
+    def cancel_agent(self):
+        self.agent_cancel.set()
+        loop, task = self.agent_loop, self.agent_task
+        if loop is not None and task is not None:
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
+        self.cancel_button.set_sensitive(False)
+
+    def stop_agent(self):
+        if self.agent_thread is not None:
+            self.cancel_agent()
+            self.agent_thread.join()
 
     def flush(self):
         if self.pending is not None:
@@ -526,6 +611,8 @@ def main():
         if workspace is not None and workspace.pending is not None:
             workspace.flush()
     finally:
+        if workspace is not None:
+            workspace.stop_agent()
         worker.close()
         if disposable is not None:
             disposable.cleanup()
