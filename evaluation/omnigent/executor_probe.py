@@ -130,10 +130,49 @@ async def persistent_probe(url, root, env):
                 assert len(matches) == 1, len(matches)
                 assert prompt in str(matches[0].items)
                 assert matches[0].items
+                session_id = matches[0].id
+                agent_id = matches[0].agent_id
+                original_items = matches[0].items
             captured = (await http.get("/mock/requests")).json()["requests"]
             assert any(prompt in str(request) and request.get("model") == model
                        for request in captured), captured
             print("Persistent CLI execution and SDK transcript readback passed", flush=True)
+            before = (await http.get("/stats")).json()["request_count"]
+            stopped = await asyncio.to_thread(
+                subprocess.run, command + ["stop"], cwd=root, env=cli_env,
+                capture_output=True, text=True, timeout=30,
+            )
+            assert stopped.returncode == 0, stopped.stderr[-4000:]
+            down = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-c",
+                 "from omnigent.host.local_server import local_server_url_if_healthy; print(local_server_url_if_healthy() or '')"],
+                cwd=root, env=cli_env, capture_output=True, text=True, timeout=10,
+            )
+            down.check_returncode()
+            assert down.stdout.strip() == "", repr(down.stdout)
+            started = await asyncio.to_thread(
+                subprocess.run, command + ["server", "--background", "--no-open"],
+                cwd=root, env=cli_env, capture_output=True, text=True, timeout=90,
+            )
+            assert started.returncode == 0, started.stderr[-4000:]
+            endpoint = await asyncio.to_thread(
+                subprocess.run,
+                [sys.executable, "-c",
+                 "from omnigent.host.local_server import local_server_url_if_healthy; print(local_server_url_if_healthy() or '')"],
+                cwd=root, env=cli_env, capture_output=True, text=True, timeout=10,
+            )
+            endpoint.check_returncode()
+            base = endpoint.stdout.strip()
+            assert base.startswith("http://127.0.0.1:"), repr(base)
+            async with OmnigentClient(base_url=base, timeout=10) as client:
+                snapshot = await client.sessions.get(session_id)
+                assert snapshot.id == session_id and snapshot.agent_id == agent_id
+                assert snapshot.items == original_items, "transcript changed across restart"
+                assert session_id in {row.id for row in await client.sessions.list()}
+            after = (await http.get("/stats")).json()["request_count"]
+            assert after == before, "restart or readback caused provider dispatch"
+            print("Completed transcript exact snapshot recovery after managed restart passed", flush=True)
         finally:
             cleanup = await asyncio.to_thread(
                 subprocess.run, command + ["stop"], cwd=root, env=cli_env,
