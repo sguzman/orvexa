@@ -181,6 +181,114 @@ async def persistent_probe(url, root, env):
             assert cleanup.returncode == 0, cleanup.stderr[-4000:]
 
 
+async def delegation_probe(url, root, env):
+    """Use a CLI-created session, then dispatch through the public SDK."""
+    import json
+    import yaml
+    from omnigent_client import OmnigentClient
+
+    parent_model = "mock-orvexa-director"
+    child_model = "mock-orvexa-worker"
+    seed = "ORVEXA_SEED"
+    task = "ORVEXA_DELEGATE"
+    child_task = "ORVEXA_WORKER_TASK"
+    child_answer = "ORVEXA_WORKER_RESULT"
+    command = [sys.executable, "-m", "omnigent"]
+    cli_env = {**env, "OPENAI_BASE_URL": url + "/v1",
+               "OPENAI_API_KEY": "mock-only", "OMNIGENT_AUTH_ENABLED": "0",
+               "OMNIGENT_ACCOUNTS_AUTO_OPEN": "0"}
+    def agent_executor(model):
+        return {"harness": "openai-agents", "model": model,
+                "auth": {"type": "api_key", "api_key": "mock-only",
+                         "base_url": url + "/v1"}}
+    config = {
+        "name": "orvexa-delegation-probe",
+        "prompt": "Synthetic director; delegate only to the declared worker.",
+        "executor": agent_executor(parent_model),
+        "tools": {"worker": {"type": "agent",
+                             "description": "Synthetic worker",
+                             "executor": agent_executor(child_model),
+                             "prompt": "Synthetic worker. No external tools."}},
+    }
+    fixture = root / "delegation.yaml"
+    fixture.write_text(yaml.safe_dump(config), encoding="utf-8")
+    async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=10) as http:
+        (await http.post("/mock/reset")).raise_for_status()
+        (await http.post("/mock/configure", json={
+            "key": parent_model, "responses": [{"text": "ORVEXA_SEED_OK"}],
+        })).raise_for_status()
+        try:
+            result = await asyncio.to_thread(
+                subprocess.run, command + ["run", str(fixture), "-p", seed, "--no-log"],
+                cwd=root, env=cli_env, capture_output=True, text=True, timeout=120)
+            assert result.returncode == 0, result.stderr[-4000:]
+            assert "ORVEXA_SEED_OK" in result.stdout, result.stdout[-4000:]
+            endpoint = await asyncio.to_thread(
+                subprocess.run, [sys.executable, "-c",
+                 "from omnigent.host.local_server import local_server_url_if_healthy; print(local_server_url_if_healthy() or '')"],
+                cwd=root, env=cli_env, capture_output=True, text=True, timeout=10)
+            endpoint.check_returncode()
+            base = endpoint.stdout.strip()
+            assert base.startswith("http://127.0.0.1:")
+            (await http.post("/mock/reset")).raise_for_status()
+            (await http.post("/mock/configure", json={
+                "key": parent_model, "responses": [
+                    {"tool_calls": [{"call_id": "orvexa-dispatch-1",
+                                     "name": "sys_session_send",
+                                     "arguments": json.dumps({"agent": "worker",
+                                         "title": "worker-task", "args": child_task})}]},
+                    {"text": "ORVEXA_DISPATCHED"},
+                    {"text": "ORVEXA_PARENT_WAKE"},
+                ],
+            })).raise_for_status()
+            (await http.post("/mock/set_fallback", json={
+                "key": parent_model, "text": "ORVEXA_PARENT_WAKE",
+            })).raise_for_status()
+            (await http.post("/mock/configure", json={
+                "key": child_model, "responses": [{"text": child_answer}],
+            })).raise_for_status()
+            async with OmnigentClient(base_url=base, timeout=60) as client:
+                parents = []
+                for row in await client.sessions.list():
+                    snapshot = await client.sessions.get(row.id)
+                    if snapshot.agent_name == config["name"] and "ORVEXA_SEED_OK" in str(snapshot.items):
+                        parents.append(snapshot.id)
+                assert len(parents) == 1, parents
+                parent = parents[0]
+                ack = await client.sessions.post_event(parent, {
+                    "type": "message", "data": {"role": "user",
+                        "content": [{"type": "input_text", "text": task}]}})
+                assert ack.get("item_id"), ack
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    snapshot = await client.sessions.get(parent)
+                    children = []
+                    for row in await client.sessions.list(kind="sub_agent"):
+                        child = await client.sessions.get(row.id)
+                        if child.parent_session_id == parent:
+                            children.append(child)
+                    assert len(children) <= 1, "unexpected duplicate child"
+                    captured = (await http.get("/mock/requests")).json()["requests"]
+                    worker_calls = [req for req in captured if req.get("model") == child_model
+                                    and child_task in str(req)]
+                    parent_received = any(req.get("model") == parent_model and child_answer in str(req)
+                                          for req in captured)
+                    if (len(children) == 1 and child_answer in str(children[0].items)
+                            and worker_calls and parent_received
+                            and snapshot.status == "idle"):
+                        assert children[0].id != parent
+                        print("Actual worker dispatch, independent model routing and parent result delivery passed", flush=True)
+                        break
+                    await asyncio.sleep(0.5)
+                else:
+                    raise AssertionError("delegation did not settle: " + str(snapshot.items)[-3000:])
+        finally:
+            cleanup = await asyncio.to_thread(
+                subprocess.run, command + ["stop"], cwd=root, env=cli_env,
+                capture_output=True, text=True, timeout=30)
+            assert cleanup.returncode == 0, cleanup.stderr[-4000:]
+
+
 def main():
     assert len(sys.argv) == 3
     assert os.readlink("/proc/self/ns/net") != sys.argv[2]
@@ -212,6 +320,7 @@ def main():
             asyncio.run(asyncio.wait_for(exercise(url), 40))
             asyncio.run(cli_probe(url, Path(directory), env))
             asyncio.run(persistent_probe(url, Path(directory), env))
+            asyncio.run(delegation_probe(url, Path(directory), env))
         finally:
             if process.poll() is None:
                 process.terminate()
