@@ -391,8 +391,21 @@ async def delegation_probe(url, root, env):
                         await asyncio.sleep(0.25)
                     else:
                         raise AssertionError("dispatch bound not observed: " + str(snap.items)[-5000:])
+                    # The allowed child starts asynchronously. Do not release
+                    # before the provider confirms a pending gate.
+                    deadline = time.monotonic() + 40
+                    while time.monotonic() < deadline:
+                        pending = await http.get("/gate/pending")
+                        pending.raise_for_status()
+                        if pending.json()["pending"]:
+                            break
+                        await asyncio.sleep(0.2)
+                    else:
+                        raise AssertionError("allowed worker never reached provider gate")
                 finally:
-                    (await http.post("/gate/release")).raise_for_status()
+                    released = await http.post("/gate/release")
+                    released.raise_for_status()
+                assert released.json()["released"], "no pending worker gate released"
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline:
                     snap = await client.sessions.get(parent)
@@ -412,7 +425,7 @@ async def delegation_probe(url, root, env):
                         break
                     await asyncio.sleep(0.25)
                 else:
-                    raise AssertionError("bounded dispatch did not settle: " + str(snap.items)[-5000:])
+                    raise AssertionError("bounded dispatch did not settle: " + repr({"status": snap.status, "children": [(c.id, c.status, c.items) for c in related], "models": [req.get("model") for req in calls], "parent": snap.items[-8:]})[-12000:])
                 print("Dispatch policy cap enforced; denied worker never executed", flush=True)
         finally:
             cleanup = await asyncio.to_thread(
