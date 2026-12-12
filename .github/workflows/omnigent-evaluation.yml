@@ -1,0 +1,42 @@
+name: Omnigent evaluation
+on:
+  push:
+    paths:
+      - 'evaluation/omnigent/**'
+      - '.github/workflows/omnigent-evaluation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Resolve isolated dependency lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix develop .#bootstrap --no-update-lock-file -c bash -c 'cd evaluation/omnigent; if test -f uv.lock; then uv lock --check; else uv lock; fi'
+          echo "OMNIGENT_LOCK_BEGIN"
+          cat evaluation/omnigent/uv.lock
+          echo "OMNIGENT_LOCK_END"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omnigent-evaluation-lock
+          path: evaluation/omnigent/uv.lock
+      - name: Build isolated Nix package
+        run: |
+          git add evaluation/omnigent/uv.lock
+          nix build --no-update-lock-file .#omnigent-evaluation -o result-omnigent
+      - name: Offline parser probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          env -i HOME="$root" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_CACHE_HOME="$root/cache" timeout 30s result-omnigent/bin/python evaluation/omnigent/probe.py
+          git diff --exit-code -- uv.lock flake.lock

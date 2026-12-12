@@ -1,0 +1,7 @@
+spec_version: 1
+name: orvexa-parser-probe
+executor:
+  type: omnigent
+  config:
+    harness: opencode-native
+prompt: Parser-only fixture. Do not execute.

@@ -56,11 +56,18 @@
         mkdir -p $out/bin
         makeWrapper ${runtime}/bin/orvexa-desktop $out/bin/orvexa-desktop "''${gappsWrapperArgs[@]}" --prefix GI_TYPELIB_PATH : "${giPath}"
       '';
+      evalRoot = ./. + "/evaluation/omnigent";
+      evalWorkspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = evalRoot; };
+      evalSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope
+        (lib.composeManyExtensions [ pyproject-build-systems.overlays.wheel
+          (evalWorkspace.mkPyprojectOverlay { sourcePreference = "wheel"; }) ]);
+      evalRuntime = evalSet.mkVirtualEnv "omnigent-evaluation" evalWorkspace.deps.default;
       dev = editable.mkVirtualEnv "orvexa-dev" workspace.deps.all;
     in {
       packages.${system} = {
         default = runtime;
         desktop = desktop;
+        omnigent-evaluation = evalRuntime;
         pygobject = pythonSet.pygobject;
         pydantic = pythonSet.pydantic;
         pytest = pythonSet.pytest;
