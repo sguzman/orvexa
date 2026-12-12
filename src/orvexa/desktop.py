@@ -255,19 +255,15 @@ class Workspace:
         if row is None:
             return
 
-        def received(messages):
+        def received(result):
             if generation != self.history_generation or self.current != session:
                 return
-            self.render_history(messages)
+            messages, turns = result
+            self.render_history(messages, turns)
             if query.strip():
                 self.search_status.set_text(f"{len(messages)} matching messages")
-                if not messages:
-                    self.reader.get_buffer().set_text("No matching messages.")
 
-        if query.strip():
-            self.request("search", row[1], session, query, callback=received)
-        else:
-            self.request("history", row[1], session, callback=received)
+        self.request("transcript", row[1], session, query, callback=received)
 
     def export_history(self, _button):
         session = self.current
@@ -344,15 +340,18 @@ class Workspace:
 
         self.request("export_history", project, session, callback=received)
 
-    def render_history(self, messages):
+    def render_history(self, messages, turns=()):
         buffer = self.reader.get_buffer()
         if not messages:
-            buffer.set_text("No messages yet.")
+            buffer.set_text("No matching messages." if self.search_entry.get_text().strip() else "No messages yet.")
             return
         parts = []
         for message in messages:
             label = "You" if message.role == "user" else ("Local mock" if message.local_mock else "Assistant")
             parts.append(label + "\n" + message.text)
+            for turn in turns:
+                if turn.authored == message.id:
+                    parts.append(f"ACP mock · {turn.state}\n{turn.text}")
         buffer.set_text("\n\n".join(parts))
 
     def changed(self, buffer):

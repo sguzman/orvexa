@@ -20,6 +20,11 @@ class WorkspaceWorker:
     def submit(self, operation, *args):
         def run():
             catalog = self.ready.result()
+            if operation == "transcript":
+                project, session, query = args
+                service = Conversations(catalog)
+                messages = service.search(project, session, query) if query.strip() else service.history(project, session)
+                return messages, TurnStore(catalog).list_turns(project, session)
             if operation in ("append_turn", "turn_view", "list_turns"):
                 return getattr(TurnStore(catalog), operation)(*args)
             if operation in ("history", "author", "submit_draft", "recover_authors", "search", "export_history"):
