@@ -193,7 +193,14 @@ def run(fixture):
             assert restored["sessionId"] == second, restored
             assert Path(restored["sessionFile"]).resolve() == persisted.resolve(), restored
             assert restored["messageCount"] == 2, restored
-            assert request("get_messages")["messages"] == transcript
+            recovered = request("get_messages")["messages"]
+            # Preserve strict equality until the exact discrepancy is known.
+            # These are entirely synthetic messages; diagnostic output is safe.
+            if recovered != transcript:
+                print("OMP_RECOVERY_BEFORE:", json.dumps(transcript, ensure_ascii=False, sort_keys=True), flush=True)
+                print("OMP_RECOVERY_AFTER:", json.dumps(recovered, ensure_ascii=False, sort_keys=True), flush=True)
+            assert recovered == transcript, "restored RPC message objects differ"
+
             assert len(fixture.requests) == 1, fixture.requests
             assert not fixture.errors, fixture.errors
             proc.stdin.close()
