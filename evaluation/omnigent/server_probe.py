@@ -9,10 +9,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
-assert len(sys.argv) == 2
+assert len(sys.argv) == 3
 cli = str(Path(sys.argv[1]).resolve())
 # Refuse a namespace with a non-loopback network interface.
-assert {p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}
+namespace = os.readlink("/proc/self/ns/net")
+interfaces = {name for _, name in socket.if_nameindex()}
+assert namespace != sys.argv[2], "network namespace was not changed"
+assert interfaces == {"lo"}, f"unexpected network interfaces: {sorted(interfaces)}"
+print("Distinct network namespace and loopback-only interfaces verified", flush=True)
 with TemporaryDirectory(prefix="omnigent-server-probe-") as directory:
     root = Path(directory)
     env = {"HOME": directory, "PATH": "/usr/bin:/bin",

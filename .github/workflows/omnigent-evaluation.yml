@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
@@ -49,4 +51,4 @@ jobs:
         run: |
           set -euo pipefail
           # Separate network namespace, only loopback; drop back to runner UID.
-          sudo unshare --net -- bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --clear-groups -- "$3" "$4" "$5"' _ "$(id -u)" "$(id -g)" "$PWD/result-omnigent/bin/python" "$PWD/evaluation/omnigent/server_probe.py" "$PWD/result-omnigent/bin/omnigent"
+          sudo unshare --net -- bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs -- "$3" "$4" "$5" "$6"' _ "$(id -u)" "$(id -g)" "$PWD/result-omnigent/bin/python" "$PWD/evaluation/omnigent/server_probe.py" "$PWD/result-omnigent/bin/omnigent" "$(readlink /proc/self/ns/net)"
