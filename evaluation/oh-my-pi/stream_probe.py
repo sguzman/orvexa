@@ -99,6 +99,21 @@ def run(fixture):
                 if predicate(frame):
                     return frame
 
+        def receive_eof():
+            # Drain to EOF, not just process exit, to test documented graceful shutdown.
+            deadline = time.monotonic() + TIMEOUT
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("RPC shutdown deadline")
+                item = frames.get(timeout=left)
+                if item is None:
+                    break
+                if isinstance(item, Exception):
+                    raise item
+                assert item.get("type") not in {"agent_start", "host_tool_call",
+                                                 "host_uri_request", "rpc_frame_error"}, item
+
         def send_raw(raw):
             proc.stdin.write(raw)
             proc.stdin.flush()
@@ -135,7 +150,7 @@ def run(fixture):
             assert check_state(second) != original
             # Rejected request must leave the current empty conversation intact.
             request("open_session", ok=False, sessionId="invalid-id", sessionDir=str(sessions))
-            check_state(second)
+            requested_file = check_state(second)
             ident = str(uuid.uuid4())
             send_raw(json.dumps({"type": "prompt", "id": ident, "message": PROMPT},
                                 ensure_ascii=False).encode() + b"\n")
@@ -157,21 +172,34 @@ def run(fixture):
             assert len(fixture.requests) == 1, fixture.requests
             assert not fixture.errors, fixture.errors
             proc.stdin.close()
-            # Drain to EOF, not just process exit, to test documented graceful shutdown.
-            deadline = time.monotonic() + TIMEOUT
-            while True:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise TimeoutError("RPC shutdown deadline")
-                item = frames.get(timeout=left)
-                if item is None:
-                    break
-                if isinstance(item, Exception):
-                    raise item
-                assert item.get("type") not in {"agent_start", "host_tool_call",
-                                                 "host_uri_request", "rpc_frame_error"}, item
+            receive_eof()
             assert proc.wait(timeout=5) == 0
             print("OMP_SYNTHETIC_PASS: readiness, session isolation, exact Unicode prompt and response, one loopback provider request, EOF shutdown")
+            # A genuinely new process must reconstruct the same completed transcript.
+            reader.join(timeout=5)
+            assert not reader.is_alive()
+            proc.stdout.close()
+            persisted = Path(requested_file)
+            assert persisted.is_file() and persisted.stat().st_size > 0
+            restart_args = args[:-2] + ["--resume", str(persisted)]
+            proc = subprocess.Popen(restart_args, cwd=workspace, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=stderr,
+                                    start_new_session=True)
+            frames = queue.Queue(maxsize=256)
+            reader = threading.Thread(target=drain, daemon=True)
+            reader.start()
+            receive(lambda f: f.get("type") == "ready")
+            restored = request("get_state")
+            assert restored["sessionId"] == second, restored
+            assert Path(restored["sessionFile"]).resolve() == persisted.resolve(), restored
+            assert restored["messageCount"] == 2, restored
+            assert request("get_messages")["messages"] == transcript
+            assert len(fixture.requests) == 1, fixture.requests
+            assert not fixture.errors, fixture.errors
+            proc.stdin.close()
+            receive_eof()
+            assert proc.wait(timeout=5) == 0
+            print("OMP_RECOVERY_PASS: exact completed transcript and identity restored in a new process without provider replay")
         except Exception:
             stderr.seek(0, os.SEEK_END)
             stderr.seek(max(0, stderr.tell() - 8192))
