@@ -20,7 +20,7 @@ class WorkspaceWorker:
     def submit(self, operation, *args):
         def run():
             catalog = self.ready.result()
-            if operation in ("append_turn", "turn_view"):
+            if operation in ("append_turn", "turn_view", "list_turns"):
                 return getattr(TurnStore(catalog), operation)(*args)
             if operation in ("history", "author", "submit_draft", "recover_authors", "search", "export_history"):
                 return getattr(Conversations(catalog), operation)(*args)

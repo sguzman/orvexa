@@ -93,3 +93,15 @@ class TurnStore:
                 project_turn(events + [event])
                 db.execute("INSERT INTO turn_events(id,session,turn,payload) VALUES(?,?,?,?)",
                            (str(event.id), str(event.session), turn, event.model_dump_json()))
+
+    def list_turns(self, project, session):
+        self.catalog.require_session(project, session)
+        with closing(self.connect()) as db:
+            turns = db.execute("SELECT turn FROM turn_events WHERE session=? GROUP BY turn ORDER BY MIN(seq)", (session,)).fetchall()
+            views = []
+            for (turn,) in turns:
+                view = project_turn(self._events(db, turn))
+                if str(view.session) != session:
+                    raise ValueError("foreign turn")
+                views.append(view)
+            return tuple(views)
