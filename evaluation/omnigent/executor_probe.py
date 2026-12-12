@@ -238,6 +238,8 @@ async def delegation_probe(url, root, env):
                                      "arguments": json.dumps({"agent": "worker",
                                          "title": "worker-task", "args": child_task})}]},
                     {"text": "ORVEXA_DISPATCHED"},
+                    {"tool_calls": [{"call_id": "orvexa-inbox-1",
+                                     "name": "sys_read_inbox", "arguments": "{}"}]},
                     {"text": "ORVEXA_PARENT_WAKE"},
                 ],
             })).raise_for_status()
@@ -273,7 +275,11 @@ async def delegation_probe(url, root, env):
                                     and child_task in str(req)]
                     parent_received = any(req.get("model") == parent_model and child_answer in str(req)
                                           for req in captured)
+                    inbox_outputs = [item for item in snapshot.items
+                                     if item.get("type") == "function_call_output"
+                                     and item.get("data", {}).get("call_id") == "orvexa-inbox-1"]
                     if (len(children) == 1 and child_answer in str(children[0].items)
+                            and any(child_answer in str(item) for item in inbox_outputs)
                             and worker_calls and parent_received
                             and snapshot.status == "idle"):
                         assert children[0].id != parent
@@ -281,7 +287,12 @@ async def delegation_probe(url, root, env):
                         break
                     await asyncio.sleep(0.5)
                 else:
-                    raise AssertionError("delegation did not settle: " + str(snapshot.items)[-3000:])
+                    raise AssertionError("delegation did not settle: " + repr({
+                        "parent_status": snapshot.status, "children": [(c.id, c.status, c.items) for c in children],
+                        "worker_calls": len(worker_calls), "parent_received": parent_received,
+                        "parent_items": snapshot.items[-12:],
+                        "captured_models": [req.get("model") for req in captured],
+                    })[-12000:])
         finally:
             cleanup = await asyncio.to_thread(
                 subprocess.run, command + ["stop"], cwd=root, env=cli_env,
