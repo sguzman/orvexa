@@ -205,6 +205,9 @@ async def delegation_probe(url, root, env):
         "name": "orvexa-delegation-probe",
         "prompt": "Synthetic director; delegate only to the declared worker.",
         "executor": agent_executor(parent_model),
+        "policies": {"spawn_bounds": {"type": "function",
+            "function": {"path": "omnigent.policies.builtins.orchestration.spawn_bounds",
+                         "arguments": {"max_dispatches_per_turn": 1}}}},
         "tools": {"worker": {"type": "agent",
                              "description": "Synthetic worker",
                              "executor": agent_executor(child_model),
@@ -347,6 +350,70 @@ async def delegation_probe(url, root, env):
                 assert any(held_prompt in str(req) and req.get("model") == parent_model for req in calls)
                 assert any(next_prompt in str(req) and req.get("model") == parent_model for req in calls)
                 print("In-flight SDK interrupt, late-result rejection and subsequent turn passed", flush=True)
+
+                # The policy must deny the second dispatch in the same turn,
+                # before a child or provider request can materialize.
+                (await http.post("/mock/reset")).raise_for_status()
+                allowed = "ORVEXA_BOUND_ALLOWED"
+                denied = "ORVEXA_BOUND_DENIED"
+                def dispatch(call_id, title, task_text):
+                    return {"tool_calls": [{"call_id": call_id,
+                        "name": "sys_session_send",
+                        "arguments": json.dumps({"agent": "worker",
+                            "title": title, "args": task_text})}]}
+                (await http.post("/mock/configure", json={
+                    "key": parent_model, "responses": [
+                        dispatch("bound-allow", "bound-allowed", allowed),
+                        dispatch("bound-deny", "bound-denied", denied),
+                        {"text": "ORVEXA_BOUND_PARENT_DONE"},
+                    ],
+                })).raise_for_status()
+                (await http.post("/mock/set_fallback", json={
+                    "key": parent_model, "text": "ORVEXA_BOUND_WAKE",
+                })).raise_for_status()
+                (await http.post("/mock/configure", json={
+                    "key": child_model, "responses": [
+                        {"text": "ORVEXA_BOUND_WORKER_DONE", "block": True}],
+                })).raise_for_status()
+                try:
+                    await send("ORVEXA_TEST_DISPATCH_BOUND")
+                    deadline = time.monotonic() + 60
+                    while time.monotonic() < deadline:
+                        snap = await client.sessions.get(parent)
+                        outputs = {item.get("data", {}).get("call_id"):
+                                   str(item.get("data", {}).get("output"))
+                                   for item in snap.items
+                                   if item.get("type") == "function_call_output"}
+                        if "bound-deny" in outputs and "bound-allow" in outputs:
+                            assert "Exceeded 1 worker dispatches this turn" in outputs["bound-deny"], outputs
+                            assert json.loads(outputs["bound-allow"])["status"] == "launching", outputs
+                            break
+                        await asyncio.sleep(0.25)
+                    else:
+                        raise AssertionError("dispatch bound not observed: " + str(snap.items)[-5000:])
+                finally:
+                    (await http.post("/gate/release")).raise_for_status()
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    snap = await client.sessions.get(parent)
+                    related = []
+                    for row in await client.sessions.list(kind="sub_agent"):
+                        child = await client.sessions.get(row.id)
+                        if child.parent_session_id == parent:
+                            related.append(child)
+                    calls = (await http.get("/mock/requests")).json()["requests"]
+                    assert not any(denied in str(req) for req in calls
+                                   if req.get("model") == child_model), "denied worker executed"
+                    assert len(related) <= 2, "policy allowed extra child"
+                    if len(related) == 2 and any(
+                            "ORVEXA_BOUND_WORKER_DONE" in str(child.items) for child in related
+                        ) and snap.status == "idle":
+                        assert any(allowed in str(req) for req in calls if req.get("model") == child_model)
+                        break
+                    await asyncio.sleep(0.25)
+                else:
+                    raise AssertionError("bounded dispatch did not settle: " + str(snap.items)[-5000:])
+                print("Dispatch policy cap enforced; denied worker never executed", flush=True)
         finally:
             cleanup = await asyncio.to_thread(
                 subprocess.run, command + ["stop"], cwd=root, env=cli_env,
