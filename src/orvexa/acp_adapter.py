@@ -111,7 +111,7 @@ async def run_mock(worker, project, session, authored, *, timeout=15):
         view = await call("turn_view", project, session, turn)
         return view
 
-    async def finish_interrupted(cancelled=False):
+    async def classify_interrupted(cancelled=False):
         view = await settle()
         if view.state in ("dispatch", "chunk"):
             return await observe("unknown")
@@ -119,12 +119,29 @@ async def run_mock(worker, project, session, authored, *, timeout=15):
             return await observe("cancelled" if cancelled else "failed")
         return view
 
+    async def finish_interrupted(cancelled=False):
+        # Repeated cancellation must not interrupt durable finalization.
+        task = asyncio.create_task(classify_interrupted(cancelled))
+        interrupted = False
+        while True:
+            try:
+                result = await asyncio.shield(task)
+                break
+            except asyncio.CancelledError:
+                if task.cancelled():
+                    raise
+                interrupted = True
+        if interrupted:
+            raise asyncio.CancelledError
+        return result
+
     # Reject a reused authored message before entering transport error handling.
     try:
         await observe("intent")
     except asyncio.CancelledError:
         await finish_interrupted(cancelled=True)
         raise
+    process = None
     try:
         with TemporaryDirectory(prefix="orvexa-acp-") as cwd:
             env["HOME"] = cwd
@@ -152,3 +169,18 @@ async def run_mock(worker, project, session, authored, *, timeout=15):
     except Exception:
         client.active = False
         return await finish_interrupted()
+    finally:
+        # The SDK owns normal cleanup; enforce child reaping on exceptional paths.
+        if process is not None and process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            reap = asyncio.create_task(process.wait())
+            while True:
+                try:
+                    await asyncio.shield(reap)
+                    break
+                except asyncio.CancelledError:
+                    if reap.cancelled():
+                        raise

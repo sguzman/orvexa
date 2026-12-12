@@ -71,6 +71,8 @@ def test_cancel_during_durable_dispatch(tmp_path):
             assert await asyncio.to_thread(entered.wait, 10)
             task.cancel()
             await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.sleep(0)
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(task, 10)
