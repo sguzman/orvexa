@@ -63,6 +63,9 @@ def run(fixture):
     enabled: false
 memory:
   backend: off
+dev:
+  autoqa: false
+  autoqaConsent: denied
 """, encoding="utf-8")
     agents = config / "agents"
     agents.mkdir()
