@@ -2,6 +2,8 @@
 import json
 import os
 import socket
+import subprocess
+import uuid
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +17,40 @@ assert not any(k.endswith(("_API_KEY", "_TOKEN")) for k in os.environ)
 # Configure before importing LiteLLM; the namespace is the enforcement boundary.
 os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 from openhands.sdk import Agent, Conversation, LLM, MessageEvent, TextContent
+
+def message_snapshot(conversation):
+    return [e.model_dump(mode="json") for e in conversation.state.events
+            if isinstance(e, MessageEvent)]
+
+
+def restore():
+    # Fresh interpreter; no fixture server or run() in the restoring process.
+    manifest = json.loads((home / "recovery.json").read_text())
+    llm = LLM(model="openai/gpt-4o-mini", base_url=manifest["base_url"],
+              api_key="orvexa-synthetic-not-a-secret", stream=False,
+              num_retries=0, timeout=15, max_input_tokens=32768, max_output_tokens=512)
+    agent = Agent(llm=llm, tools=[], include_default_tools=[], mcp_config={})
+    conversation = Conversation(agent=agent, workspace=str(home / "workspace"),
+                                visualizer=None, max_iteration_per_run=3,
+                                persistence_dir=home / "sessions",
+                                conversation_id=uuid.UUID(manifest["id"]),
+                                delete_on_close=False)
+    try:
+        assert str(conversation.state.id) == manifest["id"]
+        observed = message_snapshot(conversation)
+        print("OPENHANDS_RESTORED_MESSAGES:", json.dumps(observed, ensure_ascii=False), flush=True)
+        assert observed == manifest["messages"], (observed, manifest["messages"])
+        assert conversation.state.execution_status.value == "finished"
+        print("OPENHANDS_RECOVERY_PASS: fresh process, exact persisted messages and conversation ID")
+    finally:
+        conversation.close()
+
+
+if len(sys.argv) == 3:
+    assert sys.argv[2] == "restore"
+    restore()
+    sys.exit(0)
+
 
 PROMPT = "Orvexa native SDK fixture: café 漢字"
 ANSWER = "Synthetic OpenHands answer: café 漢字"
@@ -85,6 +121,17 @@ try:
     assert conversation.state.execution_status.value == "finished"
     assert len(requests) == 1 and not errors, (len(requests), errors)
     print("OPENHANDS_SYNTHETIC_PASS: native conversation, exact Unicode messages, one loopback request")
+    manifest = {"id": str(conversation.state.id),
+                "base_url": llm.base_url,
+                "messages": message_snapshot(conversation)}
+    (home / "recovery.json").write_text(json.dumps(manifest, ensure_ascii=False))
+    conversation.close()
+    conversation = None
+    subprocess.run([sys.executable, __file__, sys.argv[1], "restore"],
+                   check=True, timeout=60)
+    assert len(requests) == 1 and not errors, (len(requests), errors)
+    print("OPENHANDS_NO_REPLAY_PASS: recovery caused no additional provider request")
+
 finally:
     try:
         if conversation is not None:
