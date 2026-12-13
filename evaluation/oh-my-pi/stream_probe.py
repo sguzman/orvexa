@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
-from mock_provider import Fixture, PROMPT, ANSWER
+from mock_provider import Fixture, PROMPT, ANSWER, CANCEL_PROMPT
 
 MAX_FRAME = 1024 * 1024
 TIMEOUT = 45
@@ -81,6 +81,8 @@ def run(fixture):
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
 
+        deferred_terminals = {}
+
         def receive(predicate):
             deadline = time.monotonic() + TIMEOUT
             while True:
@@ -98,6 +100,8 @@ def run(fixture):
                     raise AssertionError("unexpected active execution: " + frame["type"])
                 if predicate(frame):
                     return frame
+                if frame.get("type") == "prompt_result":
+                    deferred_terminals[frame.get("id")] = frame
 
         def receive_eof():
             # Drain to EOF, not just process exit, to test documented graceful shutdown.
@@ -214,10 +218,42 @@ def run(fixture):
 
             assert len(fixture.requests) == 1, fixture.requests
             assert not fixture.errors, fixture.errors
+            print("OMP_RECOVERY_PASS: completed transcript restored without provider replay")
+            # Abort only after the actual provider is inside a held-open stream.
+            cancel_id = str(uuid.uuid4())
+            send_raw(json.dumps({"type": "prompt", "id": cancel_id,
+                                 "message": CANCEL_PROMPT}).encode() + b"\n")
+            admission = receive(lambda f: f.get("type") == "response" and f.get("id") == cancel_id)
+            assert admission["success"] is True, admission
+            assert fixture.cancel_started.wait(timeout=TIMEOUT), "provider never entered cancellation gate"
+            assert request("get_state")["isStreaming"] is True
+            assert not fixture.cancel_release.is_set()
+            request("abort")
+            terminal = deferred_terminals.pop(cancel_id, None)
+            if terminal is None:
+                terminal = receive(lambda f: f.get("type") == "prompt_result" and f.get("id") == cancel_id)
+            assert terminal["status"] == "aborted", terminal
+            assert not fixture.cancel_release.is_set()
+            fixture.cancel_release.set()
+            assert request("get_state")["isStreaming"] is False
+            assert len(fixture.requests) == 2, fixture.requests
+            # Prove the same process remains usable for another inference.
+            follow_id = str(uuid.uuid4())
+            send_raw(json.dumps({"type": "prompt", "id": follow_id,
+                                "message": PROMPT}, ensure_ascii=False).encode() + b"\n")
+            admission = receive(lambda f: f.get("type") == "response" and f.get("id") == follow_id)
+            assert admission["success"] is True, admission
+            terminal = receive(lambda f: f.get("type") == "prompt_result" and f.get("id") == follow_id)
+            assert terminal["status"] == "completed", terminal
+            history = request("get_messages")["messages"]
+            assert history[-1]["role"] == "assistant", history
+            assert message_text(history[-1]) == ANSWER, history
+            assert len(fixture.requests) == 3, fixture.requests
+            assert not fixture.errors, fixture.errors
             proc.stdin.close()
             receive_eof()
             assert proc.wait(timeout=5) == 0
-            print("OMP_RECOVERY_PASS: exact completed transcript and identity restored in a new process without provider replay")
+            print("OMP_CANCEL_PASS: active held provider stream aborted before release; subsequent prompt completed")
         except Exception:
             stderr.seek(0, os.SEEK_END)
             stderr.seek(max(0, stderr.tell() - 8192))

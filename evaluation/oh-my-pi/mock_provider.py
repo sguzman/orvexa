@@ -6,6 +6,8 @@ import threading
 PROMPT = "Orvexa synthetic request: café 漢字"
 PARTS = ("Synthetic ", "response: ", "café 漢字")
 ANSWER = "".join(PARTS)
+CANCEL_PROMPT = "Orvexa cancellation fixture"
+CANCEL_PREFIX = "Waiting for cancellation"
 
 
 class Fixture(ThreadingHTTPServer):
@@ -15,6 +17,8 @@ class Fixture(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.requests = []
         self.errors = []
+        self.cancel_started = threading.Event()
+        self.cancel_release = threading.Event()
         self.thread = threading.Thread(target=self.serve_forever, daemon=True)
 
     def __enter__(self):
@@ -22,6 +26,7 @@ class Fixture(ThreadingHTTPServer):
         return self
 
     def __exit__(self, *args):
+        self.cancel_release.set()
         self.shutdown()
         self.server_close()
         self.thread.join(timeout=5)
@@ -54,7 +59,9 @@ class Handler(BaseHTTPRequestHandler):
             assert data["model"] == "fixture"
             assert data["stream"] is True
             assert not data.get("tools"), "unexpected tools"
-            assert PROMPT in json.dumps(data["messages"], ensure_ascii=False)
+            last = json.dumps(data["messages"][-1], ensure_ascii=False)
+            cancelling = CANCEL_PROMPT in last
+            assert cancelling or PROMPT in last
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -68,6 +75,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
 
             chunk({"role": "assistant"})
+            if cancelling:
+                chunk({"content": CANCEL_PREFIX})
+                self.server.cancel_started.set()
+                # Never send successful completion before the client observes abort.
+                if not self.server.cancel_release.wait(timeout=60):
+                    raise TimeoutError("cancellation gate not released")
+                return
             for part in PARTS:
                 chunk({"content": part})
             chunk({}, "stop")
