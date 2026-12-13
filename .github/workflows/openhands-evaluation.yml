@@ -24,7 +24,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          nix develop .#bootstrap --no-update-lock-file -c bash -c 'cd evaluation/openhands; uv lock --check || uv lock'
+          nix develop .#bootstrap --no-update-lock-file -c bash -c 'cd evaluation/openhands; uv lock --check'
       - uses: actions/upload-artifact@v4
         with:
           name: openhands-evaluation-lock
