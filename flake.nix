@@ -62,12 +62,18 @@
         (lib.composeManyExtensions [ pyproject-build-systems.overlays.wheel
           (evalWorkspace.mkPyprojectOverlay { sourcePreference = "wheel"; }) ]);
       evalRuntime = evalSet.mkVirtualEnv "omnigent-evaluation" evalWorkspace.deps.default;
+      ohWorkspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ./. + "/evaluation/openhands"; };
+      ohSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope
+        (lib.composeManyExtensions [ pyproject-build-systems.overlays.wheel
+          (ohWorkspace.mkPyprojectOverlay { sourcePreference = "wheel"; }) ]);
+      ohRuntime = ohSet.mkVirtualEnv "openhands-evaluation" ohWorkspace.deps.default;
       dev = editable.mkVirtualEnv "orvexa-dev" workspace.deps.all;
     in {
       packages.${system} = {
         default = runtime;
         desktop = desktop;
         omnigent-evaluation = evalRuntime;
+        openhands-evaluation = ohRuntime;
         pygobject = pythonSet.pygobject;
         pydantic = pythonSet.pydantic;
         pytest = pythonSet.pytest;

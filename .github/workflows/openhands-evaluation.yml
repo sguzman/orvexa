@@ -1,0 +1,45 @@
+name: OpenHands evaluation
+on:
+  push:
+    paths:
+      - 'evaluation/openhands/**'
+      - '.github/workflows/openhands-evaluation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Resolve isolated dependency lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix develop .#bootstrap --no-update-lock-file -c bash -c 'cd evaluation/openhands; if test -f uv.lock; then uv lock --check; else uv lock; fi'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openhands-evaluation-lock
+          path: evaluation/openhands/uv.lock
+      - name: Build isolated Nix package
+        run: |
+          git add evaluation/openhands/uv.lock
+          nix build --no-update-lock-file .#openhands-evaluation -o result-openhands
+          nix path-info -S ./result-openhands
+      - name: Network-isolated SDK import probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d)
+          trap 'rm -rf "$root"' EXIT
+          sudo unshare --net -- bash -c 'ip link set lo up; exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs -- env -i HOME="$3" PATH=/usr/bin:/bin XDG_CONFIG_HOME="$3/config" XDG_DATA_HOME="$3/data" XDG_CACHE_HOME="$3/cache" XDG_STATE_HOME="$3/state" timeout 120s "$4" "$5" "$6"' _ "$(id -u)" "$(id -g)" "$root" "$PWD/result-openhands/bin/python" "$PWD/evaluation/openhands/probe.py" "$(readlink /proc/self/ns/net)"
+          git diff --exit-code -- uv.lock flake.lock
+      - name: Require tracked evaluation lock
+        run: git diff --cached --exit-code -- evaluation/openhands/uv.lock
