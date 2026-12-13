@@ -188,13 +188,21 @@ Return the synthetic assignment result without tools.
                        for m in history), history
             children = request("get_subagents")["subagents"]
             print("OMP_CHILD_REGISTRY:", json.dumps(children), flush=True)
-            assert len(children) == 1 and children[0]["agent"] == AGENT, children
-            assert children[0]["parentToolCallId"] == CALL, children
-            child = request("get_subagent_messages", subagentId=children[0]["id"])
+            # Upstream RPC roster is live-only; terminal lifecycle removes the
+            # worker but retains its registered transcript reference.
+            print("OMP_CHILD_LIFECYCLE:", json.dumps(lifecycle), flush=True)
+            assert children == [], children
+            started = [e for e in lifecycle if e["status"] == "started"]
+            completed = [e for e in lifecycle if e["status"] == "completed"]
+            assert len(started) == len(completed) == 1, lifecycle
+            assert started[0]["id"] == completed[0]["id"] == "FixtureWorker", lifecycle
+            assert started[0]["agent"] == AGENT, lifecycle
+            assert started[0]["parentToolCallId"] == CALL, lifecycle
+            child = request("get_subagent_messages", subagentId=started[0]["id"])
             print("OMP_CHILD_TRANSCRIPT:", json.dumps(child["messages"]), flush=True)
             assert any(m["role"] == "assistant" and CHILD in json.dumps(m["content"])
                        for m in child["messages"]), child
-            assert lifecycle and child_events, (lifecycle, child_events)
+            assert child_events, child_events
             assert fixture.phases == ["parent-dispatch", "child", "parent-result"], fixture.phases
             assert len(fixture.requests) == 3 and not fixture.errors, fixture.errors
             proc.stdin.close()
