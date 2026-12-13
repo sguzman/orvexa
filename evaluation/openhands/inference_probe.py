@@ -68,7 +68,7 @@ try:
               base_url=f"http://127.0.0.1:{server.server_port}/v1",
               api_key="orvexa-synthetic-not-a-secret",
               stream=False, num_retries=0, timeout=15,
-              max_input_tokens=8192, max_output_tokens=512)
+              max_input_tokens=32768, max_output_tokens=512)
     agent = Agent(llm=llm, tools=[], include_default_tools=[], mcp_config={})
     conversation = Conversation(agent=agent, workspace=str(workspace),
                                 visualizer=None, max_iteration_per_run=3,
