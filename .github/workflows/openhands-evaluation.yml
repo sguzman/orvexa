@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'evaluation/openhands/**'
+      - 'flake.nix'
       - '.github/workflows/openhands-evaluation.yml'
   workflow_dispatch:
 permissions:
@@ -28,6 +29,11 @@ jobs:
         with:
           name: openhands-evaluation-lock
           path: evaluation/openhands/uv.lock
+      - name: Record generated lock diff
+        shell: bash
+        run: |
+          git add evaluation/openhands/uv.lock
+          git diff --cached -- evaluation/openhands/uv.lock
       - name: Build isolated Nix package
         run: |
           git add evaluation/openhands/uv.lock

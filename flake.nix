@@ -65,7 +65,12 @@
       ohWorkspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ./. + "/evaluation/openhands"; };
       ohSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope
         (lib.composeManyExtensions [ pyproject-build-systems.overlays.wheel
-          (ohWorkspace.mkPyprojectOverlay { sourcePreference = "wheel"; }) ]);
+          (ohWorkspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
+          (final: prev: {
+            func-timeout = prev.func-timeout.overrideAttrs (old: {
+              nativeBuildInputs = (old.nativeBuildInputs or []) ++ final.resolveBuildSystem { setuptools = []; wheel = []; };
+            });
+          }) ]);
       ohRuntime = ohSet.mkVirtualEnv "openhands-evaluation" ohWorkspace.deps.default;
       dev = editable.mkVirtualEnv "orvexa-dev" workspace.deps.all;
     in {
