@@ -2,7 +2,7 @@
 name = "orvexa-openhands-evaluation"
 version = "0.0.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["openhands-sdk==1.68.0"]
+dependencies = ["openhands-sdk==1.68.0", "openhands-tools==1.68.0"]
 
 [tool.uv]
 package = false
