@@ -51,15 +51,22 @@ class Handler(BaseHTTPRequestHandler):
             assert data["model"] == "gpt-4o-mini", data["model"]
             assert not data.get("tools"), data.get("tools")
             assert data.get("stream") is True, data.get("stream")
+            # SDK may merge consecutive user messages into one provider message.
+            # Distinguish the newest assignment by its last marker occurrence.
             last = json.dumps(data["messages"][-1], ensure_ascii=False)
+            assert data["messages"][-1]["role"] == "user", last
             assert CANCEL in last or PROMPT in last, last
+            cancelling = last.rfind(CANCEL) > last.rfind(PROMPT)
+            print("OPENHANDS_CANCEL_REQUEST:", len(requests), last, flush=True)
+            assert cancelling == (len(requests) == 1), last
+            assert len(requests) <= 2, len(requests)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
 
             def emit(delta, finish=None):
-                body = {"id": "chatcmpl-orvexa-stream", "object": "chat.completion.chunk",
+                body = {"id": "chatcmpl-orvexa-cancel" if cancelling else "chatcmpl-orvexa-followup", "object": "chat.completion.chunk",
                         "created": 1, "model": "gpt-4o-mini",
                         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
                 self.wfile.write(("data: " + json.dumps(body, ensure_ascii=False) + "\n\n").encode())
@@ -67,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
 
             emit({"role": "assistant"})
             emit({"content": "Synthetic "})
-            if CANCEL in last:
+            if cancelling:
                 assert release.wait(40), "cancellation fixture release timeout"
                 return
             # Prove the SDK callback is delivered before the stream completes.
